@@ -1,0 +1,15 @@
+{
+  "error": {
+    "code": 403,
+    "message": "Request had insufficient authentication scopes.",
+    "status": "PERMISSION_DENIED",
+    "details": [
+      {
+        "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+        "reason": "MISSING_OAUTH_SCOPE",
+        "domain": "health.googleapis.com",
+        "metadata": {}
+      }
+    ]
+  }
+}

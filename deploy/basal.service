@@ -1,0 +1,52 @@
+[Unit]
+Description=basal (Rust axum JSON API + Google Health sync)
+After=network.target
+
+[Service]
+Type=simple
+# Run as your own user — SETUP.md substitutes it at install time.
+User=REPLACE_WITH_YOUR_USER
+# Keep cwd = backend/ like dev.
+WorkingDirectory=REPO_PATH/backend
+# ADDR, DATABASE_PATH, RUST_LOG and the Google secrets. Lives outside the
+# repo, in your home directory, mode 600. systemd reads it before it starts the service.
+EnvironmentFile=HOME_DIR/.basal.env
+ExecStart=REPO_PATH/backend/target/release/basal
+Restart=on-failure
+RestartSec=5
+
+# State dir: systemd creates /var/lib/basal owned by User, and (unlike plain
+# ReadWritePaths) it stays writable under ProtectSystem=strict. The SQLite
+# database and its -wal/-shm files live here.
+StateDirectory=basal
+StateDirectoryMode=0750
+
+# Hardening. The repo sits under $HOME; ProtectHome=tmpfs hides all of $HOME
+# (SSH keys, credentials) and the bind mounts expose only what the server reads.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=REPO_PATH/backend
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictRealtime=true
+# AF_INET/AF_INET6 also carry the outbound HTTPS calls to Google.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

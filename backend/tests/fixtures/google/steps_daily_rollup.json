@@ -1,0 +1,46 @@
+{
+  "rollupDataPoints": [
+    {
+      "civilStartTime": {
+        "date": {
+          "year": 2026,
+          "month": 7,
+          "day": 28
+        },
+        "time": {}
+      },
+      "civilEndTime": {
+        "date": {
+          "year": 2026,
+          "month": 7,
+          "day": 29
+        },
+        "time": {}
+      },
+      "steps": {
+        "countSum": "8430"
+      }
+    },
+    {
+      "civilStartTime": {
+        "date": {
+          "year": 2026,
+          "month": 7,
+          "day": 29
+        },
+        "time": {}
+      },
+      "civilEndTime": {
+        "date": {
+          "year": 2026,
+          "month": 7,
+          "day": 30
+        },
+        "time": {}
+      },
+      "steps": {
+        "countSum": "10211"
+      }
+    }
+  ]
+}

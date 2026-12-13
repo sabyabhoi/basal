@@ -1,0 +1,133 @@
+{
+  "dataPoints": [
+    {
+      "dataPointName": "users/me/dataTypes/sleep/dataPoints/111",
+      "sleep": {
+        "interval": {
+          "startTime": "2026-12-13T18:00:00Z",
+          "startUtcOffset": "19800s",
+          "endTime": "2026-12-14T01:30:00Z",
+          "endUtcOffset": "19800s",
+          "civilStartTime": {
+            "date": {
+              "year": 2026,
+              "month": 12,
+              "day": 13
+            },
+            "time": {
+              "hours": 23,
+              "minutes": 30
+            }
+          },
+          "civilEndTime": {
+            "date": {
+              "year": 2026,
+              "month": 12,
+              "day": 14
+            },
+            "time": {
+              "hours": 7,
+              "minutes": 0
+            }
+          }
+        },
+        "type": "STAGES",
+        "stages": [
+          {
+            "startTime": "2026-12-13T18:00:00Z",
+            "startUtcOffset": "19800s",
+            "endTime": "2026-12-13T22:00:00Z",
+            "endUtcOffset": "19800s",
+            "type": "LIGHT",
+            "createTime": "2026-12-14T02:00:00Z",
+            "updateTime": "2026-12-14T02:00:00Z"
+          },
+          {
+            "startTime": "2026-12-13T22:00:00Z",
+            "startUtcOffset": "19800s",
+            "endTime": "2026-12-13T23:37:00Z",
+            "endUtcOffset": "19800s",
+            "type": "DEEP",
+            "createTime": "2026-12-14T02:00:00Z",
+            "updateTime": "2026-12-14T02:00:00Z"
+          },
+          {
+            "startTime": "2026-12-13T23:37:00Z",
+            "startUtcOffset": "19800s",
+            "endTime": "2026-12-14T01:12:00Z",
+            "endUtcOffset": "19800s",
+            "type": "REM",
+            "createTime": "2026-12-14T02:00:00Z",
+            "updateTime": "2026-12-14T02:00:00Z"
+          },
+          {
+            "startTime": "2026-12-14T01:12:00Z",
+            "startUtcOffset": "19800s",
+            "endTime": "2026-12-14T01:30:00Z",
+            "endUtcOffset": "19800s",
+            "type": "AWAKE",
+            "createTime": "2026-12-14T02:00:00Z",
+            "updateTime": "2026-12-14T02:00:00Z"
+          }
+        ],
+        "metadata": {
+          "stagesStatus": "SUCCEEDED",
+          "processed": true,
+          "nap": false,
+          "manuallyEdited": false,
+          "mainSleep": true
+        },
+        "summary": {
+          "minutesInSleepPeriod": "450",
+          "minutesAfterWakeUp": "0",
+          "minutesToFallAsleep": "6",
+          "minutesAsleep": "432",
+          "minutesAwake": "18",
+          "stagesSummary": [
+            {
+              "type": "DEEP",
+              "minutes": "97",
+              "count": "3"
+            }
+          ]
+        },
+        "createTime": "2026-12-14T02:00:00Z",
+        "updateTime": "2026-12-14T02:00:00Z"
+      }
+    },
+    {
+      "dataPointName": "users/me/dataTypes/sleep/dataPoints/222",
+      "sleep": {
+        "interval": {
+          "startTime": "2026-12-12T13:00:00Z",
+          "startUtcOffset": "0s",
+          "endTime": "2026-12-12T14:00:00Z",
+          "endUtcOffset": "0s"
+        },
+        "type": "CLASSIC",
+        "stages": [
+          {
+            "startTime": "2026-12-12T13:00:00Z",
+            "endTime": "2026-12-12T13:40:00Z",
+            "type": "ASLEEP"
+          },
+          {
+            "startTime": "2026-12-12T13:40:00Z",
+            "endTime": "2026-12-12T13:50:00Z",
+            "type": "RESTLESS"
+          },
+          {
+            "startTime": "2026-12-12T13:50:00Z",
+            "endTime": "2026-12-12T14:00:00Z",
+            "type": "AWAKE"
+          }
+        ],
+        "metadata": {
+          "processed": false,
+          "main": true
+        }
+      }
+    }
+  ],
+  "nextPageToken": "sleep-2"
+}

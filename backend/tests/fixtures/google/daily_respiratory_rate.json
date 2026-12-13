@@ -1,0 +1,27 @@
+{
+  "dataPoints": [
+    {
+      "dataPointName": "users/me/dataTypes/x/dataPoints/13",
+      "dailyRespiratoryRate": {
+        "date": {
+          "year": 2026,
+          "month": 12,
+          "day": 13
+        },
+        "breathsPerMinute": 14.8
+      }
+    },
+    {
+      "dataPointName": "users/me/dataTypes/x/dataPoints/12",
+      "dailyRespiratoryRate": {
+        "date": {
+          "year": 2026,
+          "month": 12,
+          "day": 12
+        },
+        "breathsPerMinute": 15.1
+      }
+    }
+  ],
+  "nextPageToken": ""
+}

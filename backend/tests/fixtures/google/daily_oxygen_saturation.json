@@ -1,0 +1,30 @@
+{
+  "dataPoints": [
+    {
+      "dataPointName": "users/me/dataTypes/x/dataPoints/13",
+      "dailyOxygenSaturation": {
+        "date": {
+          "year": 2026,
+          "month": 12,
+          "day": 13
+        },
+        "averagePercentage": 96.2,
+        "lowerBoundPercentage": 94,
+        "upperBoundPercentage": 98,
+        "standardDeviationPercentage": 0.8
+      }
+    },
+    {
+      "dataPointName": "users/me/dataTypes/x/dataPoints/12",
+      "dailyOxygenSaturation": {
+        "date": {
+          "year": 2026,
+          "month": 12,
+          "day": 12
+        },
+        "averagePercentage": 95.9
+      }
+    }
+  ],
+  "nextPageToken": ""
+}

@@ -1,0 +1,18 @@
+{
+  "dataPoints": [
+    {
+      "dataPointName": "users/me/dataTypes/x/dataPoints/13",
+      "dailySleepTemperatureDerivations": {
+        "date": {
+          "year": 2026,
+          "month": 12,
+          "day": 13
+        },
+        "nightlyTemperatureCelsius": 34.6,
+        "baselineTemperatureCelsius": 34.4,
+        "relativeNightlyStddev30dCelsius": 0.3
+      }
+    }
+  ],
+  "nextPageToken": ""
+}

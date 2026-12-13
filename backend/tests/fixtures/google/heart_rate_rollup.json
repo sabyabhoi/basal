@@ -1,0 +1,23 @@
+{
+  "rollupDataPoints": [
+    {
+      "startTime": "2026-07-29T08:00:00Z",
+      "endTime": "2026-07-29T08:05:00Z",
+      "heartRate": {
+        "beatsPerMinuteMin": "55",
+        "beatsPerMinuteMax": "70",
+        "beatsPerMinuteAvg": 61.4
+      }
+    },
+    {
+      "startTime": "2026-07-29T08:05:00Z",
+      "endTime": "2026-07-29T08:10:00Z",
+      "heartRate": {
+        "beatsPerMinuteMin": "58",
+        "beatsPerMinuteMax": "66",
+        "beatsPerMinuteAvg": 62
+      }
+    }
+  ],
+  "nextPageToken": "hr-2"
+}

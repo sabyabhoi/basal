@@ -183,6 +183,7 @@ paths:
             missing_scopes: None of the three read scopes was granted.
             account_not_linked: The Google account has no Google Health profile (sign in to the Google Health app first).
             exchange_failed: Google rejected the code exchange or was unreachable.
+        "503": { $ref: "#/components/responses/GoogleNotConfigured" }
 
   /api/google/connection:
     delete:
@@ -195,6 +196,7 @@ paths:
           schema: { type: boolean, default: false }
       responses:
         "204": { description: Disconnected }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
   /api/sync:

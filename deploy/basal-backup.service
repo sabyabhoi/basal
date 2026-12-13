@@ -1,0 +1,26 @@
+[Unit]
+Description=basal SQLite backup
+
+[Service]
+Type=oneshot
+# Same user as the app so SQLite's -wal/-shm files keep the right owner.
+User=REPLACE_WITH_YOUR_USER
+# Only DATABASE_PATH is used from here.
+EnvironmentFile=HOME_DIR/.basal.env
+ExecStart=/bin/bash REPO_PATH/deploy/backup.sh
+# Same dir as basal.service; makes sure it exists and is writable.
+StateDirectory=basal
+StateDirectoryMode=0750
+# Created by SETUP.md; ProtectSystem=strict needs it to exist.
+ReadWritePaths=/var/backups/basal
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=REPO_PATH/deploy
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true
+CapabilityBoundingSet=
+# Backups hold all user data.
+UMask=0077

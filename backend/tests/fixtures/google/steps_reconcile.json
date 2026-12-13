@@ -1,0 +1,71 @@
+{
+  "dataPoints": [
+    {
+      "steps": {
+        "interval": {
+          "startTime": "2026-03-04T07:06:00Z",
+          "startUtcOffset": "0s",
+          "endTime": "2026-03-04T07:07:00Z",
+          "endUtcOffset": "0s",
+          "civilStartTime": {
+            "date": {
+              "year": 2026,
+              "month": 3,
+              "day": 4
+            },
+            "time": {
+              "hours": 7,
+              "minutes": 6
+            }
+          },
+          "civilEndTime": {
+            "date": {
+              "year": 2026,
+              "month": 3,
+              "day": 4
+            },
+            "time": {
+              "hours": 7,
+              "minutes": 7
+            }
+          }
+        },
+        "count": "40"
+      }
+    },
+    {
+      "steps": {
+        "interval": {
+          "startTime": "2026-03-04T07:30:00Z",
+          "startUtcOffset": "-14400s",
+          "endTime": "2026-03-04T07:31:00Z",
+          "endUtcOffset": "-14400s",
+          "civilStartTime": {
+            "date": {
+              "year": 2026,
+              "month": 3,
+              "day": 4
+            },
+            "time": {
+              "hours": 3,
+              "minutes": 30
+            }
+          },
+          "civilEndTime": {
+            "date": {
+              "year": 2026,
+              "month": 3,
+              "day": 4
+            },
+            "time": {
+              "hours": 3,
+              "minutes": 31
+            }
+          }
+        },
+        "count": "12"
+      }
+    }
+  ],
+  "nextPageToken": ""
+}
