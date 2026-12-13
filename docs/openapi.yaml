@@ -1,0 +1,656 @@
+openapi: 3.1.0
+info:
+  title: Basal API
+  version: 0.1.0
+  summary: Self-hostable backend for the Basal Fitbit companion app.
+  description: |
+    All endpoints live under `/api`. JSON in, JSON out; every error body is `{ "error": string }`.
+
+    **Auth.** Native clients sign in with `POST /api/auth/token` and send `Authorization: Bearer <token>`.
+    Browsers may use the `session` cookie from `POST /api/auth/login`. There is no signup endpoint: the
+    server owner creates accounts with `basal create-user <email>`.
+
+    **CSRF.** Every non-GET request must send `Content-Type: application/json` (even with an empty body);
+    requests that carry a bearer header skip the Origin check.
+
+    **Dates.** `date` parameters are the device's local calendar date (`YYYY-MM-DD`). Health days follow
+    the user's civil day as reported by Google Health; a sleep belongs to the date it **ends** on.
+    Timestamps are RFC 3339 with the UTC offset at the time of the event (e.g. `2026-12-14T06:41:00+05:30`).
+
+    **Units.** bpm, ms, %, breaths/min, °C (skin temperature is the nightly deviation from the user's
+    Google Health baseline), metres, minutes.
+
+    **Baselines.** A `TypicalRange` is computed from the 30 days *before* the date in question (the day itself
+    is excluded) and needs at least 7 values; otherwise it is `null` and verdicts are `no_baseline`.
+    Definitions: `docs/scores.md`.
+servers:
+  - url: https://basal.example.com
+    description: Your deployment (Caddy terminates TLS, the app listens on 127.0.0.1:3310)
+security:
+  - bearerAuth: []
+  - cookieAuth: []
+tags:
+  - name: system
+  - name: auth
+  - name: connection
+    description: Linking the user's Google Health (Fitbit) account and syncing.
+  - name: data
+    description: Read models for the app's screens. All derived on read from synced data.
+  - name: settings
+
+paths:
+  /api/healthz:
+    get:
+      tags: [system]
+      summary: Liveness probe
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, const: ok }
+
+  /api/auth/token:
+    post:
+      tags: [auth]
+      summary: Exchange email + password for a bearer token (native clients)
+      description: Same password check and rate limit as login (5 failures per 15 minutes per client IP). Sets no cookie.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Signed in
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /api/auth/login:
+    post:
+      tags: [auth]
+      summary: Sign in with a session cookie (browsers)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Signed in; sets the `session` cookie
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /api/auth/logout:
+    post:
+      tags: [auth]
+      summary: End the current session (idempotent)
+      responses:
+        "204": { description: Signed out }
+
+  /api/auth/me:
+    get:
+      tags: [auth]
+      summary: Current user
+      responses:
+        "200":
+          description: The signed-in user
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/connection:
+    get:
+      tags: [connection]
+      summary: Google Health link and sync state
+      description: Clients poll this every 3 s while `syncing` is true, and on app resume.
+      responses:
+        "200":
+          description: Current state
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Connection" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/google/connect:
+    post:
+      tags: [connection]
+      summary: Start the Google OAuth flow
+      description: |
+        Returns a Google consent URL bound to the caller by a single-use `state` (valid 10 minutes).
+        The app opens it in the system browser (Custom Tabs / ASWebAuthenticationSession, never a WebView)
+        and listens for the `basal://oauth` callback. Calling it again issues a new state; old ones stay
+        valid until they expire.
+      responses:
+        "200":
+          description: Consent URL
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorize_url]
+                properties:
+                  authorize_url:
+                    type: string
+                    format: uri
+                    example: https://accounts.google.com/o/oauth2/v2/auth?client_id=...&state=...
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/GoogleNotConfigured" }
+
+  /api/google/callback:
+    get:
+      tags: [connection]
+      summary: Google OAuth redirect target (browser only)
+      description: |
+        Public: the user is identified by `state`. On success the server stores the encrypted refresh
+        token, records the Google Health user id, starts the initial backfill, then redirects to
+        `basal://oauth?status=connected`. On failure it redirects to
+        `basal://oauth?status=error&reason=<reason>`. If the redirect cannot be followed (desktop browser),
+        the 302 body is a short HTML page saying "Return to the Basal app".
+      security: []
+      parameters:
+        - { name: state, in: query, required: true, schema: { type: string } }
+        - { name: code, in: query, schema: { type: string } }
+        - { name: error, in: query, schema: { type: string }, description: Set by Google, e.g. `access_denied` }
+        - { name: scope, in: query, schema: { type: string }, description: Space-separated granted scopes }
+      responses:
+        "302":
+          description: Redirect to the app
+          headers:
+            Location:
+              schema:
+                type: string
+                examples:
+                  - basal://oauth?status=connected
+                  - basal://oauth?status=error&reason=account_not_linked
+          x-error-reasons:
+            denied: The user declined consent.
+            invalid_state: Unknown, used or expired state. Start again.
+            missing_scopes: None of the three read scopes was granted.
+            account_not_linked: The Google account has no Google Health profile (sign in to the Google Health app first).
+            exchange_failed: Google rejected the code exchange or was unreachable.
+
+  /api/google/connection:
+    delete:
+      tags: [connection]
+      summary: Disconnect Google Health
+      description: Revokes the token at Google (best effort), deletes stored tokens and stops syncing. Synced data is kept unless `delete_data=true`.
+      parameters:
+        - name: delete_data
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        "204": { description: Disconnected }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/sync:
+    post:
+      tags: [connection]
+      summary: Sync now (pull to refresh)
+      description: Starts an incremental sync in the background. Poll `GET /api/connection` until `syncing` is false.
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [started, already_running] }
+        "400":
+          description: Not connected (`{ "error": "fitbit is not connected" }`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/settings:
+    get:
+      tags: [settings]
+      summary: User settings
+      responses:
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    put:
+      tags: [settings]
+      summary: Replace user settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Settings" }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/today:
+    get:
+      tags: [data]
+      summary: Everything the Today screen shows for one day
+      parameters:
+        - $ref: "#/components/parameters/Date"
+      responses:
+        "200":
+          description: Day summary (fields are null when there is no data, never omitted)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Today" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/sleep:
+    get:
+      tags: [data]
+      summary: The main sleep that ended on `date`, with stages and score
+      parameters:
+        - $ref: "#/components/parameters/Date"
+      responses:
+        "200":
+          description: Sleep detail (`session` is null when nothing was recorded)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SleepDetail" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/steps:
+    get:
+      tags: [data]
+      summary: Steps for one day, by hour
+      parameters:
+        - $ref: "#/components/parameters/Date"
+      responses:
+        "200":
+          description: Steps detail
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StepsDay" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/heart-rate:
+    get:
+      tags: [data]
+      summary: Heart rate for one day in 5-minute buckets
+      parameters:
+        - $ref: "#/components/parameters/Date"
+      responses:
+        "200":
+          description: Intraday heart rate (only buckets with data are listed)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HeartRateDay" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/series/{metric}:
+    get:
+      tags: [data]
+      summary: Daily series for a trend chart
+      description: One point per calendar day from `from` to `to` inclusive (dense; `value` is null on days without data). At most 366 days.
+      parameters:
+        - name: metric
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/SeriesMetric" }
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: Series
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Series" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: Unknown metric
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Opaque token from `POST /api/auth/token`; 30-day sliding expiry.
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: session
+
+  parameters:
+    Date:
+      name: date
+      in: query
+      required: true
+      description: Device-local calendar date.
+      schema: { type: string, format: date, example: "2026-12-14" }
+
+  responses:
+    BadRequest:
+      description: Invalid input
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Missing, invalid or expired credentials
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    TooManyRequests:
+      description: Rate limited; see `Retry-After`
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    GoogleNotConfigured:
+      description: The server has no Google OAuth client (`{ "error": "google health is not configured" }`)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, minLength: 1 }
+
+    User:
+      type: object
+      required: [id, email]
+      properties:
+        id: { type: integer }
+        email: { type: string, format: email }
+
+    TokenResponse:
+      type: object
+      required: [token, user]
+      properties:
+        token: { type: string }
+        user: { $ref: "#/components/schemas/User" }
+
+    Connection:
+      type: object
+      required: [status, connected_at, last_sync_at, last_sync_error, syncing, backfill_complete, missing_scopes, refresh_token_expires_at]
+      properties:
+        status:
+          type: string
+          enum: [not_configured, disconnected, connected, needs_reauth, account_not_linked]
+          description: |
+            `not_configured`: server has no Google client. `disconnected`: never linked or unlinked.
+            `needs_reauth`: refresh failed (`invalid_grant`, e.g. the 7-day Testing-mode expiry) or a scope was revoked.
+            `account_not_linked`: Google reports no Google Health profile for this account.
+        connected_at: { type: [string, "null"], format: date-time }
+        last_sync_at: { type: [string, "null"], format: date-time, description: End of the last successful sync }
+        last_sync_error:
+          type: [string, "null"]
+          enum: [rate_limited, google_unavailable, network, unknown, null]
+          description: Set when the most recent sync failed; cleared by the next success.
+        syncing: { type: boolean }
+        backfill_complete: { type: boolean, description: False until the first 90 days have been imported }
+        missing_scopes:
+          type: array
+          items: { type: string, enum: [activity, health_metrics, sleep] }
+        refresh_token_expires_at:
+          type: [string, "null"]
+          format: date-time
+          description: Only set when Google reports an expiry (OAuth client in Testing status). The app warns 24 h ahead.
+
+    Settings:
+      type: object
+      required: [step_goal]
+      properties:
+        step_goal: { type: integer, minimum: 1000, maximum: 50000, default: 8000 }
+
+    Verdict:
+      type: string
+      enum: [below, within, above, no_baseline, no_data]
+
+    TypicalRange:
+      type: object
+      description: The user's usual range (mean ± 1 SD of the prior 30 days, at least 7 values).
+      required: [low, high, average, days]
+      properties:
+        low: { type: number }
+        high: { type: number }
+        average: { type: number }
+        days: { type: integer, description: Number of values used }
+
+    ObservedRange:
+      type: object
+      description: Lowest and highest daily value in the last 90 days; the RangeBar track spans it.
+      required: [min, max]
+      properties:
+        min: { type: number }
+        max: { type: number }
+
+    VitalMetric:
+      type: string
+      enum: [resting_hr, hrv, spo2, breathing_rate, skin_temp]
+
+    VitalReading:
+      type: object
+      required: [metric, value, unit, typical, observed, verdict]
+      properties:
+        metric: { $ref: "#/components/schemas/VitalMetric" }
+        value: { type: [number, "null"] }
+        unit: { type: string, enum: [bpm, ms, "%", br/min, °C] }
+        typical:
+          oneOf: [{ $ref: "#/components/schemas/TypicalRange" }, { type: "null" }]
+        observed:
+          oneOf: [{ $ref: "#/components/schemas/ObservedRange" }, { type: "null" }]
+        verdict: { $ref: "#/components/schemas/Verdict" }
+
+    ScoreComponent:
+      type: object
+      required: [key, label, weight, score, detail]
+      properties:
+        key: { type: string, enum: [duration, efficiency, restoration, hrv, resting_hr, sleep] }
+        label: { type: string, example: Duration }
+        weight: { type: number, minimum: 0, maximum: 1, description: Effective weight after redistribution }
+        score: { type: integer, minimum: 0, maximum: 100 }
+        detail: { type: string, example: "7h 12m asleep against an 8h target" }
+
+    Score:
+      type: object
+      required: [value, label, headline, unavailable_reason, average, components]
+      properties:
+        value: { type: [integer, "null"], minimum: 0, maximum: 100 }
+        label:
+          type: [string, "null"]
+          description: "Sleep: Good (80+), Fair (60-79), Low (<60). Recovery: Recovered (70+), Moderate (40-69), Low (<40)."
+        headline:
+          type: string
+          description: One plain sentence, e.g. "HRV is 12% above your usual and resting heart rate is steady."
+        unavailable_reason:
+          type: [string, "null"]
+          enum: [no_sleep, building_baseline, no_hrv, no_resting_hr, null]
+        average: { type: [integer, "null"], description: Mean score over the prior 30 days (the ring tick) }
+        components:
+          type: array
+          items: { $ref: "#/components/schemas/ScoreComponent" }
+
+    SleepStage:
+      type: string
+      enum: [awake, rem, light, deep, restless, asleep]
+      description: "`stages` sleeps use awake/rem/light/deep; `classic` sleeps use awake/restless/asleep."
+
+    StageMinutes:
+      type: object
+      required: [stage, minutes]
+      properties:
+        stage: { $ref: "#/components/schemas/SleepStage" }
+        minutes: { type: integer }
+
+    SleepSummary:
+      type: object
+      required: [date, start, end, kind, in_bed_min, asleep_min, awake_min, efficiency, stages]
+      properties:
+        date: { type: string, format: date, description: Civil date the sleep ended on }
+        start: { type: string, format: date-time }
+        end: { type: string, format: date-time }
+        kind: { type: string, enum: [stages, classic] }
+        in_bed_min: { type: integer }
+        asleep_min: { type: integer }
+        awake_min: { type: integer }
+        efficiency: { type: number, minimum: 0, maximum: 1, description: asleep / in bed }
+        stages:
+          type: array
+          items: { $ref: "#/components/schemas/StageMinutes" }
+
+    SleepSegment:
+      type: object
+      required: [stage, start, end]
+      properties:
+        stage: { $ref: "#/components/schemas/SleepStage" }
+        start: { type: string, format: date-time }
+        end: { type: string, format: date-time }
+
+    SleepSession:
+      allOf:
+        - $ref: "#/components/schemas/SleepSummary"
+        - type: object
+          required: [minutes_to_fall_asleep, processed, segments]
+          properties:
+            minutes_to_fall_asleep: { type: [integer, "null"] }
+            processed: { type: boolean, description: False while Google is still computing stages }
+            segments:
+              type: array
+              description: Contiguous, non-overlapping, in time order.
+              items: { $ref: "#/components/schemas/SleepSegment" }
+
+    SleepDetail:
+      type: object
+      required: [date, session, score, typical_asleep, typical_stages]
+      properties:
+        date: { type: string, format: date }
+        session:
+          oneOf: [{ $ref: "#/components/schemas/SleepSession" }, { type: "null" }]
+        score: { $ref: "#/components/schemas/Score" }
+        typical_asleep:
+          oneOf: [{ $ref: "#/components/schemas/TypicalRange" }, { type: "null" }]
+        typical_stages:
+          type: object
+          description: Typical minutes per stage (keys are SleepStage values present in recent nights).
+          additionalProperties: { $ref: "#/components/schemas/TypicalRange" }
+
+    StepsSummary:
+      type: object
+      required: [count, goal, distance_m, typical]
+      properties:
+        count: { type: [integer, "null"] }
+        goal: { type: integer }
+        distance_m: { type: [integer, "null"] }
+        typical:
+          oneOf: [{ $ref: "#/components/schemas/TypicalRange" }, { type: "null" }]
+
+    StepsDay:
+      allOf:
+        - $ref: "#/components/schemas/StepsSummary"
+        - type: object
+          required: [date, hourly]
+          properties:
+            date: { type: string, format: date }
+            hourly:
+              type: array
+              minItems: 24
+              maxItems: 24
+              description: Steps per civil hour 0-23; null for hours with no data yet.
+              items: { type: [integer, "null"] }
+
+    HeartRateBucket:
+      type: object
+      required: [start, avg, min, max]
+      properties:
+        start: { type: string, format: date-time }
+        avg: { type: number }
+        min: { type: integer }
+        max: { type: integer }
+
+    HeartRateDay:
+      type: object
+      required: [date, resting_hr, buckets]
+      properties:
+        date: { type: string, format: date }
+        resting_hr: { type: [number, "null"] }
+        buckets:
+          type: array
+          items: { $ref: "#/components/schemas/HeartRateBucket" }
+
+    Today:
+      type: object
+      required: [date, sleep_score, recovery_score, last_sleep, steps, vitals, last_sync_at]
+      properties:
+        date: { type: string, format: date }
+        sleep_score: { $ref: "#/components/schemas/Score" }
+        recovery_score: { $ref: "#/components/schemas/Score" }
+        last_sleep:
+          oneOf: [{ $ref: "#/components/schemas/SleepSummary" }, { type: "null" }]
+        steps: { $ref: "#/components/schemas/StepsSummary" }
+        vitals:
+          type: array
+          description: Always five entries, in VitalMetric enum order.
+          items: { $ref: "#/components/schemas/VitalReading" }
+        last_sync_at: { type: [string, "null"], format: date-time }
+
+    SeriesMetric:
+      type: string
+      enum: [steps, distance, resting_hr, hrv, spo2, breathing_rate, skin_temp, sleep_duration, sleep_score, recovery_score]
+
+    SeriesPoint:
+      type: object
+      required: [date, value, typical_low, typical_high]
+      properties:
+        date: { type: string, format: date }
+        value: { type: [number, "null"] }
+        typical_low: { type: [number, "null"], description: Baseline band for this date (from the 30 days before it) }
+        typical_high: { type: [number, "null"] }
+
+    Series:
+      type: object
+      required: [metric, unit, from, to, average, points]
+      properties:
+        metric: { $ref: "#/components/schemas/SeriesMetric" }
+        unit: { type: string, enum: [steps, m, bpm, ms, "%", br/min, °C, min, score] }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        average: { type: [number, "null"], description: Mean of non-null values in the range }
+        points:
+          type: array
+          items: { $ref: "#/components/schemas/SeriesPoint" }

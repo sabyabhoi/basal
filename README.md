@@ -1,15 +1,66 @@
-I have an idea for an app. 
-- I recently bought a Fitbit from Google. 
-- It connects seamlessly with the Google health app. 
-- The issue is that the Google health App has a poor user interface and experience. 
-- There exists a better alternative called bevel but it is only available on iOS. 
-- Therefore I am thinking about creating my own open source alternative for both IOS and Android. 
-- I will self-host the backend on my VPS.
-- Users will have the choice to either connect to my paid backend service or host their own backend infrastructure.  
+# Basal
 
-Tech stack: 
-- rust + sqlite for backend 
-- email + password auth for v1
-- flutter for mobile frontend
+An open-source companion app for Fitbit and Pixel Watch data, for iOS and Android. It shows how you slept, how your body is coping and how much you moved, each compared with your own usual range. It is inspired by [Bevel](https://www.bevel.health/), which is iOS-only.
 
-reference project: /Users/sabyabhoi/Documents/programming/rust/note-taking-app
+- **v1:** vitals (resting heart rate, HRV, SpO2, breathing rate, skin temperature), steps, sleep stages, and two transparent scores, Sleep and Recovery.
+- **v2 (later):** calories, workouts, friends and more.
+
+## Why
+
+Google Health (formerly the Fitbit app) collects good data but makes it hard to read. Bevel reads it well but is iOS-only. Basal is open source, so you can use the hosted server or run your own.
+
+## How it works
+
+Your Fitbit syncs to the Google Health app as usual. The Basal server reads your data from the **Google Health API** and stores it in SQLite. The Flutter app reads only from your Basal server. Details are in [docs/architecture.md](docs/architecture.md).
+
+| Part | Stack |
+|---|---|
+| `backend/` | Rust 2024, axum, SQLite. One binary (`basal`) behind Caddy |
+| `mobile/` | Flutter (iOS and Android) |
+| `deploy/` | Caddy, systemd and nightly backups for a VPS |
+
+## Use it
+
+- **Hosted:** sign in to the default server with the invite you received.
+- **Self-host:** follow [deploy/SETUP.md](deploy/SETUP.md), then [docs/google-health-setup.md](docs/google-health-setup.md) to create your own Google Cloud OAuth client. Accounts are created on the server with `basal create-user you@example.com`. In the app, choose "Change" under the server and enter your address.
+
+**Google limits.** All Google Health scopes are *Restricted*:
+
+- An unverified OAuth client is limited to 100 users.
+- While the client is in Testing status, users must reconnect every 7 days.
+- A public paid instance needs Google's verification and security assessment.
+
+## Develop
+
+```bash
+make dev-be     # backend on 127.0.0.1:3310
+make test       # cargo test + flutter test
+make check      # fmt, clippy -D warnings, dart format, flutter analyze
+make e2e        # real backend + fake Google + the real Flutter app, end to end
+```
+
+The app is run on a real device: `cd mobile && flutter run --dart-define=DEFAULT_SERVER_URL=https://your-host`.
+
+## Docs
+
+| Doc | What |
+|---|---|
+| [PRODUCT.md](PRODUCT.md) | Users, purpose, tone, design principles |
+| [DESIGN.md](DESIGN.md) | Visual system: themes, colour tokens, typography, components, motion |
+| [docs/ux.md](docs/ux.md) | Screens, states, interactions, copy |
+| [docs/openapi.yaml](docs/openapi.yaml) | API contract (OpenAPI 3.1) |
+| [docs/scores.md](docs/scores.md) | How baselines, Sleep score and Recovery score are calculated |
+| [docs/architecture.md](docs/architecture.md) | OAuth flow, sync engine, data model, configuration |
+| [CONTEXT.md](CONTEXT.md) | Glossary |
+
+## Original idea
+
+> - I recently bought a Fitbit from Google.
+> - It connects seamlessly with the Google health app.
+> - The issue is that the Google health App has a poor user interface and experience.
+> - There exists a better alternative called bevel but it is only available on iOS.
+> - Therefore I am thinking about creating my own open source alternative for both IOS and Android.
+> - I will self-host the backend on my VPS.
+> - Users will have the choice to either connect to my paid backend service or host their own backend infrastructure.
+>
+> Tech stack: rust + sqlite for backend, email + password auth for v1, flutter for mobile frontend.
