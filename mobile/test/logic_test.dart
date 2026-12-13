@@ -165,6 +165,68 @@ void main() {
         connectFailureMessage('weird'),
         "That didn't go through. Try again.",
       );
+      // A callback that claims success without a ticket links nothing.
+      expect(
+        OAuthCallback.parse('basal://oauth?status=connected&ticket=x').ticket,
+        isNull,
+      );
+    });
+
+    test('unknown vitals are skipped, unknown series metrics fall back', () {
+      final json = {
+        'date': '2026-12-14',
+        'sleep_score': {
+          'value': null,
+          'label': null,
+          'headline': '',
+          'unavailable_reason': 'no_sleep',
+          'average': null,
+          'components': <Object>[],
+        },
+        'last_sleep': null,
+        'steps': {
+          'count': null,
+          'goal': 8000,
+          'distance_m': null,
+          'typical': null,
+          'observed': null,
+          'verdict': 'no_data',
+          'baseline_days': 0,
+        },
+        'vitals': [
+          {
+            'metric': 'resting_hr',
+            'value': 58,
+            'unit': 'bpm',
+            'typical': null,
+            'observed': null,
+            'verdict': 'no_baseline',
+            'baseline_days': 3,
+          },
+          {
+            'metric': 'core_temp',
+            'value': 37,
+            'unit': '°C',
+            'typical': null,
+            'observed': null,
+            'verdict': 'no_baseline',
+            'baseline_days': 3,
+          },
+        ],
+        'last_sync_at': null,
+      };
+      json['recovery_score'] = json['sleep_score']!;
+      final t = Today.fromJson(json);
+      expect(t.vitals.single.metric, VitalMetric.restingHr);
+      final s = Series.fromJson({
+        'metric': 'vo2_max',
+        'unit': 'score',
+        'from': '2026-12-14',
+        'to': '2026-12-14',
+        'average': null,
+        'points': <Object>[],
+      }, requested: SeriesMetric.hrv);
+      expect(s.metric, SeriesMetric.hrv);
     });
 
     test('server URLs', () {
@@ -178,6 +240,20 @@ void main() {
       );
       expect(serverHost('https://basal.sabyabhoi.com'), 'basal.sabyabhoi.com');
       expect(serverHost('http://10.0.2.2:3310'), '10.0.2.2:3310');
+    });
+
+    test('release builds only sign in over https (or to this device)', () {
+      bool release(String url) => isAllowedServer(url, debug: false);
+      expect(release('https://basal.example.com'), isTrue);
+      expect(release('http://basal.example.com'), isFalse);
+      expect(release('http://192.168.1.5:3310'), isFalse);
+      expect(release('http://nas.local'), isFalse);
+      expect(release('http://localhost:3310'), isTrue);
+      expect(release('http://127.0.0.1:3310'), isTrue);
+      expect(release('http://[::1]:3310'), isTrue);
+      expect(release('ftp://basal.example.com'), isFalse);
+      // Debug builds may use a LAN dev server.
+      expect(isAllowedServer('http://192.168.1.5:3310', debug: true), isTrue);
     });
 
     test('trend periods end on the anchor day', () {

@@ -16,12 +16,6 @@
 	<string>6.0</string>
 	<key>CFBundleName</key>
 	<string>Basal</string>
-	<key>NSAppTransportSecurity</key>
-	<dict>
-		<!-- Lets debug builds reach a dev backend on the LAN over http. Public hosts still need https. -->
-		<key>NSAllowsLocalNetworking</key>
-		<true/>
-	</dict>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

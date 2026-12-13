@@ -71,6 +71,9 @@ class _SignInScreenState extends State<SignInScreen> {
     } on NetworkException {
       _editingServer = true;
       _serverError = unreachableMessage;
+    } on InsecureServerException {
+      _editingServer = true;
+      _serverError = 'Use an https:// address.';
     }
     if (mounted) setState(() => _busy = false);
   }

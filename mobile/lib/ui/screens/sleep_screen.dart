@@ -21,9 +21,12 @@ import 'trend_section.dart';
 
 /// The Sleep tab (docs/ux.md): the night ending on the selected day.
 class SleepScreen extends StatefulWidget {
-  const SleepScreen({super.key, required this.services});
+  const SleepScreen({super.key, required this.services, this.active = true});
 
   final Services services;
+
+  /// The tab is on screen (hidden tabs load when shown).
+  final bool active;
 
   @override
   State<SleepScreen> createState() => _SleepScreenState();
@@ -33,6 +36,9 @@ class _SleepScreenState extends State<SleepScreen>
     with FollowsDayAndSync<SleepScreen> {
   @override
   Services get services => widget.services;
+
+  @override
+  bool get isActive => widget.active;
 
   late final Resource<SleepDetail> _sleep = Resource(
     () => services.repo.sleep(services.day.day),
@@ -50,15 +56,25 @@ class _SleepScreenState extends State<SleepScreen>
   void initState() {
     super.initState();
     followDayAndSync();
+  }
+
+  @override
+  void didUpdateWidget(SleepScreen old) {
+    super.didUpdateWidget(old);
+    if (old.active != widget.active) activeChanged();
+  }
+
+  @override
+  void initialLoad() {
     _sleep.load();
-    _trend.load();
+    _trend.loadFor(services.day.day);
   }
 
   @override
   void onDayChanged() {
     _highlight = null;
     _sleep.load(clear: true);
-    _trend.setAnchor(services.day.day);
+    _trend.loadFor(services.day.day);
   }
 
   @override

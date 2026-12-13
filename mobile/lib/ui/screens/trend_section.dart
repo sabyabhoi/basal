@@ -41,7 +41,9 @@ class TrendSection extends StatelessWidget {
         final Widget body;
         if (data != null) {
           body = TrendChart(
-            key: ValueKey((metric, controller.period, data)),
+            // Metric and period only: a reload of the same window updates the chart in
+            // place (no cross-fade or draw-in replay, selection cleared on new points).
+            key: ValueKey((metric, controller.period)),
             points: data.points,
             average: data.average,
             goal: goal,

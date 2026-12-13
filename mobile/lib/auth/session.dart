@@ -30,10 +30,28 @@ String serverHost(String url) {
   return uri.hasPort ? '${uri.host}:${uri.port}' : uri.host;
 }
 
+/// The server address would send the password and token in clear text.
+class InsecureServerException implements Exception {
+  @override
+  String toString() => 'InsecureServerException';
+}
+
+/// Release builds only talk https, except to this device (`localhost`, `127.0.0.1`, `::1`,
+/// e.g. through a tunnel). Debug builds also allow plain http for a LAN dev server.
+bool isAllowedServer(String url, {bool debug = kDebugMode}) {
+  final uri = Uri.tryParse(url);
+  if (uri == null || uri.host.isEmpty) return false;
+  if (uri.scheme == 'https') return true;
+  if (uri.scheme != 'http') return false;
+  return debug || const {'localhost', '127.0.0.1', '::1'}.contains(uri.host);
+}
+
 /// Sign-in state for the whole app: one Server, one stored token the server accepts.
 class Session extends ChangeNotifier {
   Session(this._api, this._tokens, this._prefs, {required this.defaultServer}) {
-    _api.tokenProvider = _tokens.read;
+    // The token is read from secure storage once and then served from memory: a failed
+    // Keychain read mid-session must not turn into a bearer-less request and a sign-out.
+    _api.tokenProvider = () async => _token;
     _api.onUnauthorized = _expire;
   }
 
@@ -46,6 +64,7 @@ class Session extends ChangeNotifier {
 
   SessionStatus status = SessionStatus.starting;
   User? user;
+  String? _token;
 
   String get serverUrl => _api.baseUrl;
 
@@ -55,7 +74,8 @@ class Session extends ChangeNotifier {
     status = SessionStatus.starting;
     notifyListeners();
     _api.baseUrl = (await _prefs.read(Prefs.serverUrl)) ?? defaultServer;
-    if (await _tokens.read() == null) return _set(SessionStatus.loggedOut);
+    _token = await _tokens.read();
+    if (_token == null) return _set(SessionStatus.loggedOut);
     try {
       final me = await _api.get('/api/auth/me');
       user = User.fromJson(me! as Json);
@@ -85,10 +105,12 @@ class Session extends ChangeNotifier {
     }
   }
 
-  /// Validates [server], then signs in to it. Throws [ApiException] (401 wrong password),
-  /// [RateLimitedException] or [NetworkException] (server unreachable).
+  /// Validates [server], then signs in to it. Throws [InsecureServerException] (not https),
+  /// [ApiException] (401 wrong password), [RateLimitedException] or [NetworkException]
+  /// (server unreachable).
   Future<void> login(String email, String password, {String? server}) async {
     final url = normalizeServerUrl(server ?? serverUrl);
+    if (!isAllowedServer(url)) throw InsecureServerException();
     await checkServer(url);
     final res = await _api.send(
       'POST',
@@ -99,7 +121,9 @@ class Session extends ChangeNotifier {
     ) as Json;
     _api.baseUrl = url;
     await _prefs.write(Prefs.serverUrl, url);
-    await _tokens.write(res['token'] as String);
+    final token = res['token'] as String;
+    await _tokens.write(token);
+    _token = token;
     user = User.fromJson(res['user'] as Json);
     _set(SessionStatus.loggedIn);
   }
@@ -111,12 +135,14 @@ class Session extends ChangeNotifier {
     } on Object {
       // The token is dropped locally either way; it expires on the server on its own.
     }
+    _token = null;
     await _tokens.delete();
     user = null;
     _set(SessionStatus.loggedOut);
   }
 
   Future<void> _expire() async {
+    _token = null;
     await _tokens.delete();
     user = null;
     _set(SessionStatus.loggedOut);

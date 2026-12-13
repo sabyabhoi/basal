@@ -30,9 +30,8 @@ class SegmentedPill<T> extends StatelessWidget {
     return Semantics(
       label: semanticLabel,
       container: true,
-      child: Container(
+      child: DecoratedBox(
         decoration: ShapeDecoration(color: c.sunken, shape: Radii.pill),
-        padding: const EdgeInsets.all(Space.s4),
         child: Stack(
           children: [
             Positioned.fill(
@@ -43,11 +42,15 @@ class SegmentedPill<T> extends StatelessWidget {
                 child: FractionallySizedBox(
                   widthFactor: 1 / n,
                   heightFactor: 1,
-                  child: DecoratedBox(
-                    decoration: ShapeDecoration(
-                      color: c.surface,
-                      shape: Radii.pill,
-                      shadows: c.thumbShadow,
+                  // Only the thumb is inset; each segment's tap target is the full 44px.
+                  child: Padding(
+                    padding: const EdgeInsets.all(Space.s4),
+                    child: DecoratedBox(
+                      decoration: ShapeDecoration(
+                        color: c.surface,
+                        shape: Radii.pill,
+                        shadows: c.thumbShadow,
+                      ),
                     ),
                   ),
                 ),
@@ -68,12 +71,12 @@ class SegmentedPill<T> extends StatelessWidget {
                         onTap: () => onChanged(o),
                         child: ConstrainedBox(
                           constraints: const BoxConstraints(
-                            minHeight: Space.touch - Space.s8,
+                            minHeight: Space.touch,
                           ),
                           child: Center(
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
-                                horizontal: Space.s4,
+                                horizontal: Space.s8,
                                 vertical: Space.s4,
                               ),
                               child: Text(

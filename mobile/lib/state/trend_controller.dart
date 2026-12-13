@@ -59,8 +59,13 @@ class TrendController extends ChangeNotifier {
     series.load(clear: true);
   }
 
-  void setAnchor(DateTime d) {
-    if (d == _anchor) return;
+  /// Loads the window ending on [d]: a new day drops the old series first, the same day
+  /// reloads in place.
+  void loadFor(DateTime d) {
+    if (d == _anchor) {
+      series.load();
+      return;
+    }
     _anchor = d;
     series.load(clear: true);
   }

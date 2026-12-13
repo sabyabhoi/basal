@@ -6,8 +6,8 @@ import '../theme/theme.dart';
 import 'buttons.dart';
 
 /// One `caption` line under the Today header: "Synced 12 min ago", "Syncing…" (rotating icon,
-/// static under reduced motion), "Last sync failed · Retry", or "Offline · showing data from
-/// 9:14 AM".
+/// static under reduced motion), "Last sync failed · Retry", "Offline · showing data from
+/// 9:14 AM" (no connection) or "Couldn't load · showing data from 9:14 AM" (any other error).
 class SyncLine extends StatelessWidget {
   const SyncLine({
     super.key,
@@ -15,7 +15,8 @@ class SyncLine extends StatelessWidget {
     required this.now,
     required this.onRetry,
     this.syncing = false,
-    this.offlineSince,
+    this.staleSince,
+    this.offline = false,
   });
 
   final Connection? connection;
@@ -26,19 +27,23 @@ class SyncLine extends StatelessWidget {
   final bool syncing;
 
   /// Set when the last load failed: when the data on screen was loaded.
-  final DateTime? offlineSince;
+  final DateTime? staleSince;
+
+  /// The failed load could not reach the server (rather than a server or parse error).
+  final bool offline;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final style = BasalType.caption.copyWith(color: c.textMuted);
     final use24h = MediaQuery.alwaysUse24HourFormatOf(context);
-    final offline = offlineSince;
+    final stale = staleSince;
     final conn = connection;
     final Widget line;
-    if (offline != null) {
+    if (stale != null) {
       line = Text(
-        'Offline · showing data from ${formatTime(offline, use24h: use24h)}',
+        '${offline ? 'Offline' : "Couldn't load"} · showing data from '
+        '${formatTime(stale, use24h: use24h)}',
         style: style,
       );
     } else if (syncing) {

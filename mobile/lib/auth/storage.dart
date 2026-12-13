@@ -16,11 +16,20 @@ abstract class Prefs {
   static const themeMode = 'theme_mode';
 }
 
+/// The app's secure storage. On iOS, items are readable after the first unlock (so a request
+/// right after the phone locks still finds the token) and never leave this device, in
+/// backups or transfers: the same rule as the Android backup exclusions.
+const secureStorage = FlutterSecureStorage(
+  iOptions: IOSOptions(
+    accessibility: KeychainAccessibility.first_unlock_this_device,
+  ),
+);
+
 /// Keychain (iOS) or Keystore-backed preferences (Android), through flutter_secure_storage.
 /// Both stores share one plugin so the app needs no second storage package.
 class SecureTokenStore implements TokenStore {
   SecureTokenStore([FlutterSecureStorage? storage])
-    : _storage = storage ?? const FlutterSecureStorage();
+    : _storage = storage ?? secureStorage;
 
   static const _key = 'session_token';
   final FlutterSecureStorage _storage;
@@ -50,7 +59,7 @@ class SecureTokenStore implements TokenStore {
 
 class SecurePrefs implements Prefs {
   SecurePrefs([FlutterSecureStorage? storage])
-    : _storage = storage ?? const FlutterSecureStorage();
+    : _storage = storage ?? secureStorage;
 
   final FlutterSecureStorage _storage;
 

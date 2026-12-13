@@ -31,15 +31,20 @@ class _HomeShellState extends State<HomeShell> {
     return Scaffold(
       body: IndexedStack(
         index: _tab,
+        // Hidden tabs keep their state but neither animate nor load (they load when shown).
         children: [
-          TodayScreen(
-            services: s,
-            openSleep: () => _go(1),
-            openSteps: () => _go(3),
-          ),
-          SleepScreen(services: s),
-          VitalsScreen(services: s),
-          StepsScreen(services: s),
+          for (final (i, tab) in [
+            TodayScreen(
+              services: s,
+              active: _tab == 0,
+              openSleep: () => _go(1),
+              openSteps: () => _go(3),
+            ),
+            SleepScreen(services: s, active: _tab == 1),
+            VitalsScreen(services: s, active: _tab == 2),
+            StepsScreen(services: s, active: _tab == 3),
+          ].indexed)
+            TickerMode(enabled: _tab == i, child: tab),
         ],
       ),
       bottomNavigationBar: DecoratedBox(
@@ -84,11 +89,21 @@ class _HomeShellState extends State<HomeShell> {
 }
 
 /// Tab screens reload when the selected day changes and when a sync or import poll brings
-/// new data ([ConnectionController.revision]).
+/// new data ([ConnectionController.revision]). A hidden tab (the IndexedStack keeps all four
+/// alive) only notes that it is stale, and loads when it is shown again.
 mixin FollowsDayAndSync<T extends StatefulWidget> on State<T> {
   Services get services;
 
+  /// This tab is the one on screen.
+  bool get isActive;
+
   int _revision = 0;
+  bool _loaded = false;
+  bool _dayDirty = false;
+  bool _syncDirty = false;
+
+  /// The first load, done the first time the tab is on screen.
+  void initialLoad();
 
   /// The day changed: drop the old day's data and load the new one.
   void onDayChanged();
@@ -96,22 +111,54 @@ mixin FollowsDayAndSync<T extends StatefulWidget> on State<T> {
   /// New data may be on the server: reload, keeping what is on screen.
   void onSynced();
 
+  /// Call from `initState`.
   void followDayAndSync() {
     _revision = services.connection.revision;
     services.connection.addListener(_onConnection);
-    services.day.addListener(onDayChanged);
+    services.day.addListener(_onDay);
+    activeChanged();
+  }
+
+  /// Call from `didUpdateWidget` when the tab may have been shown or hidden.
+  void activeChanged() {
+    if (!isActive) return;
+    if (!_loaded) {
+      _loaded = true;
+      _dayDirty = _syncDirty = false;
+      initialLoad();
+    } else if (_dayDirty) {
+      _dayDirty = _syncDirty = false;
+      onDayChanged();
+    } else if (_syncDirty) {
+      _syncDirty = false;
+      onSynced();
+    }
+  }
+
+  void _onDay() {
+    if (!_loaded) return; // the first load reads the current day
+    if (isActive) {
+      onDayChanged();
+    } else {
+      _dayDirty = true;
+    }
   }
 
   void _onConnection() {
     final r = services.connection.revision;
     if (r == _revision) return;
     _revision = r;
-    onSynced();
+    if (!_loaded) return;
+    if (isActive) {
+      onSynced();
+    } else {
+      _syncDirty = true;
+    }
   }
 
   void unfollowDayAndSync() {
     services.connection.removeListener(_onConnection);
-    services.day.removeListener(onDayChanged);
+    services.day.removeListener(_onDay);
   }
 }
 

@@ -1,4 +1,6 @@
 // Today: values, verdicts, states, banners, pull to refresh, reduced motion, large text.
+import 'dart:async';
+
 import 'package:basal/ui/components/hypnogram.dart';
 import 'package:basal/ui/components/score_ring.dart';
 import 'package:basal/ui/theme/theme.dart';
@@ -262,6 +264,106 @@ void main() {
     expect(find.text('Recovered'), findsOne);
   });
 
+  testWidgets('a slow answer for an older day never replaces a newer day', (
+    tester,
+  ) async {
+    final server = FakeServer()
+      ..seedToday(today)
+      ..seedToday(yesterday)
+      ..seedToday('2026-12-12');
+    final dec13 = server.todays[yesterday]!['recovery_score'] as Map;
+    dec13['value'] = 40;
+    dec13['label'] = 'Low';
+    await pumpApp(tester, server);
+
+    final hold = server.gates['/api/today?date=$yesterday'] = Completer();
+    await tester.tap(find.bySemanticsLabel('Previous day').first);
+    await tester.pump(); // Dec 13 requested and held
+    await tester.tap(find.bySemanticsLabel('Previous day').first);
+    await tester.pump(); // Dec 12 requested and answered
+    await tester.pump();
+    hold.complete(); // the Dec 13 answer arrives last
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sat, Dec 12'), findsOne);
+    expect(find.bySemanticsLabel('Recovery 72 of 100, Recovered'), findsOne);
+    expect(find.bySemanticsLabel(RegExp('^Recovery 40')), findsNothing);
+  });
+
+  testWidgets('hidden tabs load nothing until they are shown', (tester) async {
+    final server = FakeServer()..seedToday(today);
+    await pumpApp(tester, server);
+
+    expect(server.log.where((l) => l.contains('/api/sleep')), isEmpty);
+    expect(server.log.where((l) => l.contains('/api/steps')), isEmpty);
+    expect(server.log.where((l) => l.contains('/api/series')), isEmpty);
+    expect(server.count('GET /api/today'), 1);
+
+    // A sync while Today is on screen reloads only Today.
+    await tester.fling(find.text('Today, Dec 14'), const Offset(0, 500), 1500);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(server.log.where((l) => l.contains('/api/sleep')), isEmpty);
+
+    await openTab(tester, 'Sleep');
+    expect(server.count('GET /api/sleep'), 1);
+  });
+
+  testWidgets('polling stops in the background and resumes on return', (
+    tester,
+  ) async {
+    final server = FakeServer()
+      ..seedToday(today)
+      ..syncPolls = 1000;
+    await pumpApp(tester, server);
+    await tester.fling(find.text('Today, Dec 14'), const Offset(0, 500), 1500);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+
+    final binding = tester.binding;
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    // A request already on its way may still land; after that, no scheduled polls.
+    await tester.pump(const Duration(seconds: 1));
+    final polls = server.count('GET /api/connection');
+    await tester.pump(const Duration(seconds: 30));
+    expect(server.count('GET /api/connection'), polls);
+
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    final resumed = server.count('GET /api/connection');
+    expect(resumed, greaterThan(polls));
+    await tester.pump(const Duration(seconds: 3));
+    expect(server.count('GET /api/connection'), greaterThan(resumed));
+    server.syncPolls = 0;
+    server.syncing = false;
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('after three failed polls the sync wait stops', (tester) async {
+    final server = FakeServer()
+      ..seedToday(today)
+      ..syncPolls = 1000;
+    await pumpApp(tester, server);
+    await tester.fling(find.text('Today, Dec 14'), const Offset(0, 500), 1500);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+
+    server.offline = true;
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(seconds: 3));
+    }
+    final polls = server.count('GET /api/connection');
+    await tester.pump(const Duration(seconds: 30));
+    expect(server.count('GET /api/connection'), polls);
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('a failed first load shows Try again', (tester) async {
     final server = FakeServer()..dataOffline = true;
     await pumpApp(tester, server);
@@ -303,7 +405,12 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Previous day').first);
     await tester.pumpAndSettle();
     expect(find.text('Yesterday, Dec 13'), findsWidgets);
-    expect(server.queries('/api/sleep').last['date'], yesterday);
+    // Hidden tabs load nothing until shown, then load the shared day.
+    expect(server.queries('/api/sleep'), isEmpty);
+    await openTab(tester, 'Sleep');
+    expect(find.text('Yesterday, Dec 13'), findsWidgets);
+    expect(server.queries('/api/sleep').single['date'], yesterday);
+    await openTab(tester, 'Today');
 
     final binding = tester.binding;
     binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);

@@ -105,6 +105,27 @@ void main() {
     });
   }
 
+  testWidgets('an odd server reply never leaves the button spinning', (
+    tester,
+  ) async {
+    final server = _disconnected()
+      ..brokenConnect = true
+      ..completeStartsBackfill = false;
+    final oauth = FakeOAuth();
+    await pumpApp(tester, server, oauth: oauth);
+
+    await tester.tap(find.text('Connect with Google'));
+    await tester.pumpAndSettle();
+
+    expect(find.text("That didn't go through. Try again."), findsOne);
+    expect(oauth.launched, isEmpty);
+    // Not stuck: a second tap tries again.
+    server.brokenConnect = false;
+    await tester.tap(find.text('Connect with Google'));
+    await tester.pumpAndSettle();
+    expect(oauth.launched, hasLength(1));
+  });
+
   testWidgets('browser closed: silent, re-checks the connection', (
     tester,
   ) async {

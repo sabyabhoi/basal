@@ -12,10 +12,10 @@ flutter run --dart-define=DEFAULT_SERVER_URL=https://basal.example.com
 
 `DEFAULT_SERVER_URL` is only the server pre-filled on the sign-in screen (default `https://basal.sabyabhoi.com`). Users can change it under the Sign in button ("Server: ... · Change"); the app checks `GET /api/healthz` before signing in and remembers the choice.
 
-For a backend on your LAN (`make dev-be` listens on `127.0.0.1:3310`; bind it to your LAN address or tunnel it), use a debug build and enter `http://<your-computer-ip>:3310` as the server. Plain http works only in debug builds:
+For a backend on your LAN (`make dev-be` listens on `127.0.0.1:3310`; bind it to your LAN address or tunnel it), use a debug build and enter `http://<your-computer-ip>:3310` as the server. The app accepts plain http only in debug builds; release builds require `https://` (except `localhost`, `127.0.0.1` and `::1`) and say "Use an https:// address." otherwise.
 
 - **Android:** the debug manifest (`android/app/src/debug/AndroidManifest.xml`) allows cleartext; release builds do not. The emulator reaches your computer at `http://10.0.2.2:3310`.
-- **iOS:** `NSAllowsLocalNetworking` lets the app reach local-network addresses over http. Public hosts need https. iOS asks for local-network permission the first time.
+- **iOS:** App Transport Security blocks plain http (the app ships no exception, so release builds can't be talked into one). Point a device at an https tunnel (for example `cloudflared` or `tailscale serve`), or the simulator at `http://localhost:3310`.
 
 Release builds:
 

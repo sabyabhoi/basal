@@ -217,9 +217,15 @@ enum VitalMetric {
   const VitalMetric(this.wire);
   final String wire;
 
-  static VitalMetric parse(Object? s) => values.firstWhere((v) => v.wire == s);
+  /// Null for a vital this app version does not know (a newer server may add one).
+  static VitalMetric? tryParse(Object? s) {
+    for (final v in values) {
+      if (v.wire == s) return v;
+    }
+    return null;
+  }
 
-  SeriesMetric get series => SeriesMetric.parse(wire);
+  SeriesMetric get series => SeriesMetric.tryParse(wire)!;
 }
 
 class VitalReading {
@@ -234,7 +240,7 @@ class VitalReading {
   });
 
   factory VitalReading.fromJson(Json json) => VitalReading(
-    metric: VitalMetric.parse(json['metric']),
+    metric: VitalMetric.tryParse(json['metric'])!,
     value: _numOrNull(json['value']),
     unit: json['unit'] as String,
     typical: TypicalRange.maybe(json['typical']),
@@ -546,7 +552,9 @@ class Today {
         : SleepSummary.fromJson(json['last_sleep'] as Json),
     steps: StepsSummary.fromJson(json['steps'] as Json),
     vitals: [
-      for (final v in json['vitals'] as List) VitalReading.fromJson(v as Json),
+      // Vitals this app version does not know are skipped, not fatal.
+      for (final v in (json['vitals'] as List).cast<Json>())
+        if (VitalMetric.tryParse(v['metric']) != null) VitalReading.fromJson(v),
     ],
     lastSyncAt: Stamp.tryParse(json['last_sync_at']),
   );
@@ -592,7 +600,12 @@ enum SeriesMetric {
   const SeriesMetric(this.wire);
   final String wire;
 
-  static SeriesMetric parse(Object? s) => values.firstWhere((v) => v.wire == s);
+  static SeriesMetric? tryParse(Object? s) {
+    for (final v in values) {
+      if (v.wire == s) return v;
+    }
+    return null;
+  }
 }
 
 class SeriesPoint {
@@ -635,16 +648,20 @@ class Series {
     required this.points,
   });
 
-  factory Series.fromJson(Json json) => Series(
-    metric: SeriesMetric.parse(json['metric']),
-    unit: json['unit'] as String,
-    from: parseDate(json['from'] as String),
-    to: parseDate(json['to'] as String),
-    average: _numOrNull(json['average']),
-    points: [
-      for (final p in json['points'] as List) SeriesPoint.fromJson(p as Json),
-    ],
-  );
+  /// [requested] is the metric the app asked for; it stands in if the server names one this
+  /// app version does not know.
+  factory Series.fromJson(Json json, {required SeriesMetric requested}) =>
+      Series(
+        metric: SeriesMetric.tryParse(json['metric']) ?? requested,
+        unit: json['unit'] as String,
+        from: parseDate(json['from'] as String),
+        to: parseDate(json['to'] as String),
+        average: _numOrNull(json['average']),
+        points: [
+          for (final p in json['points'] as List)
+            SeriesPoint.fromJson(p as Json),
+        ],
+      );
 
   final SeriesMetric metric;
   final String unit;

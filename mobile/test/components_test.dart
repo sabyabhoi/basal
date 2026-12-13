@@ -190,6 +190,11 @@ void main() {
         hasTapAction: true,
       ),
     );
+    // Each segment's tap target is at least 44px tall.
+    expect(
+      tester.getSize(find.bySemanticsLabel('A')).height,
+      greaterThanOrEqualTo(Space.touch),
+    );
   });
 
   testWidgets('day pager: forward disabled on today, picker opens', (
@@ -281,10 +286,26 @@ void main() {
         connection: conn(),
         now: now,
         onRetry: () {},
-        offlineSince: DateTime(2026, 12, 14, 9, 14),
+        staleSince: DateTime(2026, 12, 14, 9, 14),
+        offline: true,
       ),
     );
     expect(find.textContaining('Offline · showing data from 9:14'), findsOne);
+
+    // A server or parse error is not "Offline".
+    await _pump(
+      tester,
+      SyncLine(
+        connection: conn(),
+        now: now,
+        onRetry: () {},
+        staleSince: DateTime(2026, 12, 14, 9, 14),
+      ),
+    );
+    expect(
+      find.textContaining("Couldn't load · showing data from 9:14"),
+      findsOne,
+    );
   });
 
   testWidgets('banner: icon, one sentence, one action', (tester) async {

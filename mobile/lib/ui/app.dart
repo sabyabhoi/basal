@@ -94,7 +94,15 @@ class _AppState extends State<App> {
         theme: buildTheme(BasalColors.light),
         darkTheme: buildTheme(BasalColors.dark),
         themeMode: _appearance.mode,
-        themeAnimationDuration: Motion.state,
+        // Reduced motion: the theme switch is instant too.
+        themeAnimationDuration:
+            (MediaQuery.maybeDisableAnimationsOf(context) ??
+                View.of(context)
+                    .platformDispatcher
+                    .accessibilityFeatures
+                    .disableAnimations)
+            ? Duration.zero
+            : Motion.state,
         themeAnimationCurve: Motion.curve,
         home: ListenableBuilder(
           listenable: _session,

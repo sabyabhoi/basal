@@ -41,6 +41,31 @@ void main() {
     expect(find.text('of 9,500'), findsOne);
   });
 
+  testWidgets('going back right after a change still shows the new goal', (
+    tester,
+  ) async {
+    final server = FakeServer()
+      ..seedToday(today)
+      ..seedSteps(today);
+    await pumpApp(tester, server);
+    await openSettings(tester);
+
+    await tapVisible(
+      tester,
+      find.bySemanticsLabel('Increase step goal by 500'),
+    );
+    await tester.pump();
+    // Back before the 600 ms debounce: leaving flushes the PUT, and the save bumps the
+    // connection revision, so Today (and Steps, when shown) reload after it lands.
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    expect(server.bodies['PUT /api/settings']!.single, {'step_goal': 8500});
+    expect(find.text('of 8,500'), findsOne);
+    await openTab(tester, 'Steps');
+    expect(find.text('of 8,500'), findsOne);
+  });
+
   testWidgets('step goal stays within 1,000 to 50,000', (tester) async {
     final server = FakeServer()
       ..stepGoal = 1500

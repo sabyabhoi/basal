@@ -91,6 +91,10 @@ class FakeServer {
   /// auth and the Connection still answer.
   bool dataOffline = false;
 
+  /// Holds requests until the completer completes. Keyed by `"/api/path?query"` for one
+  /// request or `"/api/path"` for every request to a path (for testing races).
+  final gates = <String, Completer<void>>{};
+
   // Connection state.
   String status = 'connected';
   bool syncing = false;
@@ -106,6 +110,9 @@ class FakeServer {
 
   /// The server has no Google OAuth client.
   bool notConfigured = false;
+
+  /// `POST /api/google/connect` answers 200 without an `authorize_url` (an odd server).
+  bool brokenConnect = false;
 
   /// How `POST /api/google/complete` ends: null links the account; `invalid_state` answers
   /// 404; any other reason answers 400 with that `reason`.
@@ -183,6 +190,8 @@ class FakeServer {
         !{'/api/connection', '/api/auth/me', '/api/settings'}.contains(path)) {
       throw http.ClientException('offline', req.url);
     }
+    final gate = gates['$path?${req.url.query}'] ?? gates[path];
+    if (gate != null) await gate.future;
     final q = req.url.queryParameters;
 
     switch (line) {
@@ -200,6 +209,7 @@ class FakeServer {
         if (notConfigured) {
           return _error(503, 'google health is not configured');
         }
+        if (brokenConnect) return _json(<String, Object>{});
         return _json({
           'authorize_url': 'https://accounts.google.com/o/oauth2/v2/auth?client_id=x&state=s1',
         });
@@ -244,11 +254,17 @@ class FakeServer {
         stepGoal = goal;
         return _json({'step_goal': stepGoal});
       case 'GET /api/today':
-        return _json(todays[q['date']] ?? emptyToday(q['date']!));
+        final day = {...todays[q['date']] ?? emptyToday(q['date']!)};
+        // The goal is a setting, so it is always the current one.
+        day['steps'] = {...day['steps'] as Map, 'goal': stepGoal};
+        return _json(day);
       case 'GET /api/sleep':
         return _json(sleeps[q['date']] ?? noSleep(q['date']!));
       case 'GET /api/steps':
-        return _json(stepDays[q['date']] ?? emptySteps(q['date']!));
+        return _json({
+          ...stepDays[q['date']] ?? emptySteps(q['date']!),
+          'goal': stepGoal,
+        });
       case 'GET /api/heart-rate':
         return _json(
           heartRates[q['date']] ??

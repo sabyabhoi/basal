@@ -62,5 +62,6 @@ class Repository {
           'to': formatDate(to),
         }))!
         as Json,
+    requested: metric,
   );
 }

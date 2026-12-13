@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Android 11 and older (android:fullBackupContent). The session token lives in the
-     flutter_secure_storage preferences file and must never leave the device. -->
+     flutter_secure_storage preferences file (FlutterSecureStorage.xml, still the default name
+     in v11) and must never leave the device. Its wrapped key (FlutterSecureKeyStorage.xml) is
+     useless without this device's Keystore, so it stays behind too. -->
 <full-backup-content>
     <exclude domain="sharedpref" path="FlutterSecureStorage.xml" />
+    <exclude domain="sharedpref" path="FlutterSecureKeyStorage.xml" />
 </full-backup-content>

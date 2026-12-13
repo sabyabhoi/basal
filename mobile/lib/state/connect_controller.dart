@@ -34,7 +34,7 @@ class ConnectController extends ChangeNotifier {
       final callback = await _launcher.launch(url);
       if (callback == null) {
         // Browser closed with no callback: silent, but it may have worked.
-        await _connection.refresh();
+        await _connection.reload();
       } else {
         final result = OAuthCallback.parse(callback);
         final ticket = result.ticket;
@@ -42,7 +42,7 @@ class ConnectController extends ChangeNotifier {
           message = connectFailureMessage(result.reason);
         } else {
           await _repo.googleComplete(ticket);
-          await _connection.refresh(); // connected, backfill running
+          await _connection.reload(); // connected, backfill running
         }
       }
     } on UnauthorizedException {
@@ -58,9 +58,13 @@ class ConnectController extends ChangeNotifier {
     } on NetworkException {
       message =
           "Can't reach this server. Check the address and your connection.";
+    } on Object {
+      // An answer we could not read: never leave the button spinning.
+      message = "That didn't go through. Try again.";
+    } finally {
+      busy = false;
+      _notify();
     }
-    busy = false;
-    _notify();
   }
 
   void _notify() {

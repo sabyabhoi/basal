@@ -26,7 +26,10 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   Services get s => widget.services;
-  late final StepGoalController _goal = StepGoalController(s.repo);
+  late final StepGoalController _goal = StepGoalController(
+    s.repo,
+    onSaved: s.connection.dataChanged,
+  );
 
   bool _confirmDisconnect = false;
   bool _disconnecting = false;
@@ -51,7 +54,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
     try {
       await s.repo.disconnect(deleteData: deleteData);
-      await s.connection.refresh(); // routes to Connect your Fitbit
+      await s.connection.reload(); // routes to Connect your Fitbit
     } on Object {
       if (mounted) {
         setState(() => _disconnectError = "That didn't go through. Try again.");

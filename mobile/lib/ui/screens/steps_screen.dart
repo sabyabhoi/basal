@@ -20,9 +20,12 @@ import 'trend_section.dart';
 /// The Steps tab: count, goal and distance; steps by hour with the now marker; the typical
 /// range; the trend with a dashed goal line.
 class StepsScreen extends StatefulWidget {
-  const StepsScreen({super.key, required this.services});
+  const StepsScreen({super.key, required this.services, this.active = true});
 
   final Services services;
+
+  /// The tab is on screen (hidden tabs load when shown).
+  final bool active;
 
   @override
   State<StepsScreen> createState() => _StepsScreenState();
@@ -32,6 +35,9 @@ class _StepsScreenState extends State<StepsScreen>
     with FollowsDayAndSync<StepsScreen> {
   @override
   Services get services => widget.services;
+
+  @override
+  bool get isActive => widget.active;
 
   late final Resource<StepsDay> _steps = Resource(
     () => services.repo.steps(services.day.day),
@@ -48,14 +54,24 @@ class _StepsScreenState extends State<StepsScreen>
   void initState() {
     super.initState();
     followDayAndSync();
+  }
+
+  @override
+  void didUpdateWidget(StepsScreen old) {
+    super.didUpdateWidget(old);
+    if (old.active != widget.active) activeChanged();
+  }
+
+  @override
+  void initialLoad() {
     _steps.load();
-    _trend.load();
+    _trend.loadFor(services.day.day);
   }
 
   @override
   void onDayChanged() {
     _steps.load(clear: true);
-    _trend.setAnchor(services.day.day);
+    _trend.loadFor(services.day.day);
   }
 
   @override

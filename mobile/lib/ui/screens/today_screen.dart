@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../api/api.dart';
 import '../../api/models.dart';
 import '../../format/copy.dart';
 import '../../format/format.dart';
@@ -27,11 +28,15 @@ class TodayScreen extends StatefulWidget {
     required this.services,
     required this.openSleep,
     required this.openSteps,
+    this.active = true,
   });
 
   final Services services;
   final VoidCallback openSleep;
   final VoidCallback openSteps;
+
+  /// The tab is on screen (hidden tabs load when shown).
+  final bool active;
 
   @override
   State<TodayScreen> createState() => _TodayScreenState();
@@ -42,6 +47,9 @@ class _TodayScreenState extends State<TodayScreen>
   @override
   Services get services => widget.services;
 
+  @override
+  bool get isActive => widget.active;
+
   late final Resource<Today> _today = Resource(
     () => services.repo.today(services.day.day),
     now: services.now,
@@ -51,8 +59,16 @@ class _TodayScreenState extends State<TodayScreen>
   void initState() {
     super.initState();
     followDayAndSync();
-    _today.load();
   }
+
+  @override
+  void didUpdateWidget(TodayScreen old) {
+    super.didUpdateWidget(old);
+    if (old.active != widget.active) activeChanged();
+  }
+
+  @override
+  void initialLoad() => _today.load();
 
   @override
   void onDayChanged() => _today.load(clear: true);
@@ -67,14 +83,11 @@ class _TodayScreenState extends State<TodayScreen>
     super.dispose();
   }
 
-  Future<void> _openSettings() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => SettingsScreen(services: services),
-      ),
-    );
-    if (mounted) _today.load(); // the step goal may have changed
-  }
+  /// Settings saves the step goal itself and bumps the connection revision, so every tab
+  /// reloads after the save lands, not when the pop starts.
+  void _openSettings() => Navigator.of(context).push(
+    MaterialPageRoute<void>(builder: (_) => SettingsScreen(services: services)),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -111,9 +124,10 @@ class _TodayScreenState extends State<TodayScreen>
                 connection: conn,
                 now: s.now(),
                 syncing: s.connection.syncing || importing,
-                offlineSince: _today.error != null && data != null
+                staleSince: _today.error != null && data != null
                     ? _today.loadedAt
                     : null,
+                offline: _today.error is NetworkException,
                 onRetry: s.connection.syncNow,
               ),
               if (banner != null) ...[

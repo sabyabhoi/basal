@@ -8,11 +8,13 @@ import '../api/repository.dart';
 import '../auth/storage.dart';
 
 /// The step goal stepper: changes show at once and save with a 600 ms debounce (one PUT for a
-/// burst of taps).
+/// burst of taps). [onSaved] runs after each successful save, so every screen reloads the
+/// new goal, even when the save is the flush on leaving Settings.
 class StepGoalController extends ChangeNotifier {
-  StepGoalController(this._repo);
+  StepGoalController(this._repo, {this.onSaved});
 
   final Repository _repo;
+  final VoidCallback? onSaved;
 
   static const debounce = Duration(milliseconds: 600);
 
@@ -53,6 +55,7 @@ class StepGoalController extends ChangeNotifier {
     if (g == null) return;
     try {
       await _repo.putSettings(Settings(stepGoal: g));
+      onSaved?.call();
     } on Object {
       saveFailed = true;
       _notify();

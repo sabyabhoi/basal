@@ -15,9 +15,12 @@ import 'signed_in.dart';
 
 /// The Vitals tab: a summary sentence and the five vitals, each with a 14-day sparkline.
 class VitalsScreen extends StatefulWidget {
-  const VitalsScreen({super.key, required this.services});
+  const VitalsScreen({super.key, required this.services, this.active = true});
 
   final Services services;
+
+  /// The tab is on screen (hidden tabs load when shown).
+  final bool active;
 
   @override
   State<VitalsScreen> createState() => _VitalsScreenState();
@@ -27,6 +30,9 @@ class _VitalsScreenState extends State<VitalsScreen>
     with FollowsDayAndSync<VitalsScreen> {
   @override
   Services get services => widget.services;
+
+  @override
+  bool get isActive => widget.active;
 
   static const sparkDays = 14;
 
@@ -56,6 +62,16 @@ class _VitalsScreenState extends State<VitalsScreen>
   void initState() {
     super.initState();
     followDayAndSync();
+  }
+
+  @override
+  void didUpdateWidget(VitalsScreen old) {
+    super.didUpdateWidget(old);
+    if (old.active != widget.active) activeChanged();
+  }
+
+  @override
+  void initialLoad() {
     _today.load();
     _sparks.load();
   }
