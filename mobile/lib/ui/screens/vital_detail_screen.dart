@@ -108,14 +108,17 @@ class _VitalDetailScreenState extends State<VitalDetailScreen> {
                         style: BasalType.labelStrong.copyWith(color: c.text),
                       )
                     else if (value != null)
-                      VerdictTag(verdict: verdict),
-                    const SizedBox(height: Space.s8),
-                    Text(
-                      t == null
-                          ? 'Learning your usual'
-                          : 'Your usual: ${formatRange(fmt, t.low, t.high)} ${vitalUnit(metric)}',
-                      style: BasalType.body.copyWith(color: c.textMuted),
-                    ),
+                      VerdictTag(
+                        verdict: verdict,
+                        baselineDays: sel == null ? r.baselineDays : null,
+                      ),
+                    if (t != null) ...[
+                      const SizedBox(height: Space.s8),
+                      Text(
+                        'Your usual: ${formatRange(fmt, t.low, t.high)} ${vitalUnit(metric)}',
+                        style: BasalType.body.copyWith(color: c.textMuted),
+                      ),
+                    ],
                   ],
                 ),
               ),

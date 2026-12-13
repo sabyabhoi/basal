@@ -54,18 +54,21 @@ class SecondaryButton extends StatelessWidget {
   );
 }
 
-/// Text button: `accent` label, 44 tall touch target.
+/// Text button: `accent` label, 44 tall touch target. [flush] drops the side padding so the
+/// label lines up with the content edge (a link on its own line).
 class LinkButton extends StatelessWidget {
   const LinkButton({
     super.key,
     required this.label,
     required this.onPressed,
     this.loading = false,
+    this.flush = false,
   });
 
   final String label;
   final VoidCallback? onPressed;
   final bool loading;
+  final bool flush;
 
   @override
   Widget build(BuildContext context) => _Button(
@@ -73,6 +76,7 @@ class LinkButton extends StatelessWidget {
     label: label,
     onPressed: onPressed,
     loading: loading,
+    flush: flush,
   );
 }
 
@@ -83,6 +87,7 @@ class _Button extends StatefulWidget {
     required this.onPressed,
     required this.loading,
     this.icon,
+    this.flush = false,
   });
 
   final _Kind kind;
@@ -90,6 +95,7 @@ class _Button extends StatefulWidget {
   final VoidCallback? onPressed;
   final bool loading;
   final IconData? icon;
+  final bool flush;
 
   @override
   State<_Button> createState() => _ButtonState();
@@ -174,7 +180,9 @@ class _ButtonState extends State<_Button> {
                   minWidth: Space.touch,
                 ),
                 padding: EdgeInsets.symmetric(
-                  horizontal: isText ? Space.s8 : Space.s24,
+                  horizontal: isText
+                      ? (widget.flush ? 0 : Space.s8)
+                      : Space.s24,
                   vertical: Space.s12,
                 ),
                 alignment: isText ? null : Alignment.center,

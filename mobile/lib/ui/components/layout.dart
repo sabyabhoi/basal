@@ -13,15 +13,20 @@ class Panel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return Container(
+    // A Material, so row ink (pressed highlight) paints on the panel and not under it.
+    return DecoratedBox(
       decoration: BoxDecoration(
-        color: c.surface,
         borderRadius: Radii.surfaceRadius,
         boxShadow: c.surfaceShadow,
       ),
-      padding: padding,
-      clipBehavior: Clip.antiAlias,
-      child: child,
+      child: Material(
+        color: c.surface,
+        borderRadius: Radii.surfaceRadius,
+        clipBehavior: Clip.antiAlias,
+        child: padding == null
+            ? child
+            : Padding(padding: padding!, child: child),
+      ),
     );
   }
 }

@@ -371,12 +371,11 @@ class _DetailRow extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: Space.s8),
-                  Flexible(
-                    child: Text(
-                      value,
-                      textAlign: TextAlign.end,
-                      style: BasalType.value.copyWith(color: c.text),
-                    ),
+                  // Natural width, hard against the right edge, so values line up.
+                  Text(
+                    value,
+                    textAlign: TextAlign.end,
+                    style: BasalType.value.copyWith(color: c.text),
                   ),
                 ],
               ),

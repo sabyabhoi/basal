@@ -46,7 +46,7 @@ class VitalRow extends StatelessWidget {
     String fmt(double x) => formatVitalValue(m, x);
     final semantics = v == null
         ? '$name, no reading'
-        : '$name, ${rangeSemantics(value: vitalWithUnit(m, v), verdict: reading.verdict, typical: t, format: fmt)}';
+        : '$name, ${rangeSemantics(value: vitalWithUnit(m, v), verdict: reading.verdict, typical: t, format: fmt, baselineDays: reading.baselineDays)}';
     return MetricRow(
       icon: vitalIcon(m),
       color: c.vitals,
@@ -54,6 +54,7 @@ class VitalRow extends StatelessWidget {
       value: v == null ? null : fmt(v),
       unit: vitalUnit(m),
       verdict: reading.verdict,
+      baselineDays: reading.baselineDays,
       semanticLabel: semantics,
       rangeBar: v == null
           ? null
@@ -81,20 +82,13 @@ class VitalRow extends StatelessWidget {
   }
 }
 
-/// Steps against the typical range. The verdict is derived from `typical` (the server sends
-/// none for steps).
-Verdict stepsVerdict(StepsSummary s) {
-  if (s.count == null) return Verdict.noData;
-  return s.typical?.verdictFor(s.count) ?? Verdict.noBaseline;
-}
-
 String stepsSemantics(StepsSummary s) {
   final count = s.count;
   if (count == null) return 'Steps, no steps recorded';
-  return 'Steps, ${rangeSemantics(value: '${formatNumber(count)} steps', verdict: stepsVerdict(s), typical: s.typical, format: formatNumber)}';
+  return 'Steps, ${rangeSemantics(value: '${formatNumber(count)} steps', verdict: s.verdict, typical: s.typical, format: formatNumber, baselineDays: s.baselineDays)}';
 }
 
-/// The steps RangeBar (no observed range in the contract, so the track wraps the band).
+/// The steps RangeBar: the band against the 90-day observed range, as for vitals.
 class StepsRangeBar extends StatelessWidget {
   const StepsRangeBar({super.key, required this.steps});
 
@@ -106,7 +100,9 @@ class StepsRangeBar extends StatelessWidget {
     value: steps.count?.toDouble(),
     low: steps.typical?.low,
     high: steps.typical?.high,
-    outOfRange: stepsVerdict(steps).outOfRange,
+    observedMin: steps.observed?.min,
+    observedMax: steps.observed?.max,
+    outOfRange: steps.verdict.outOfRange,
     semanticLabel: stepsSemantics(steps),
   );
 }

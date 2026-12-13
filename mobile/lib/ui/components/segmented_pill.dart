@@ -47,7 +47,7 @@ class SegmentedPill<T> extends StatelessWidget {
                     decoration: ShapeDecoration(
                       color: c.surface,
                       shape: Radii.pill,
-                      shadows: c.surfaceShadow,
+                      shadows: c.thumbShadow,
                     ),
                   ),
                 ),

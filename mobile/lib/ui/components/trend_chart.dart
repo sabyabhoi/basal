@@ -57,6 +57,9 @@ class _TrendChartState extends State<TrendChart>
   int? _selected;
   bool _started = false;
 
+  /// The painter last drawn, so taps map through the same plot area.
+  TrendChartPainter? _painter;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -83,11 +86,15 @@ class _TrendChartState extends State<TrendChart>
 
   void _selectAt(double dx, double width) {
     final n = widget.points.length;
-    if (n == 0) return;
-    final plot = width - TrendChartPainter.axisWidth;
+    final painter = _painter;
+    if (n == 0 || painter == null) return;
+    final plot = painter.plotRect(Size(width, widget.height));
     final i = n == 1
         ? 0
-        : ((dx / plot) * (n - 1)).round().clamp(0, n - 1).toInt();
+        : (((dx - plot.left) / plot.width) * (n - 1))
+              .round()
+              .clamp(0, n - 1)
+              .toInt();
     if (i == _selected) return;
     setState(() => _selected = i);
     widget.onSelect?.call(widget.points[i]);
@@ -133,7 +140,7 @@ class _TrendChartState extends State<TrendChart>
                 animation: _draw,
                 builder: (context, _) => CustomPaint(
                   size: Size(box.maxWidth, widget.height),
-                  painter: TrendChartPainter(
+                  painter: _painter = TrendChartPainter(
                     points: widget.points,
                     progress: _draw.value,
                     average: widget.average,
@@ -146,7 +153,7 @@ class _TrendChartState extends State<TrendChart>
                     axis: c.textFaint,
                     muted: c.textMuted,
                     surface: c.surface,
-                    pillFill: c.sunken,
+                    pillFill: c.track,
                     text: c.text,
                     textScaler: scaler,
                   ),
@@ -238,9 +245,8 @@ class TrendChartPainter extends CustomPainter {
   final Color text;
   final TextScaler textScaler;
 
-  /// Room on the right for the y-axis labels.
-  static const axisWidth = 44.0;
   static const _xAxisHeight = 20.0;
+  static const _gap = 6.0;
 
   TextPainter _text(String s, Color color) => TextPainter(
     text: TextSpan(
@@ -252,12 +258,8 @@ class TrendChartPainter extends CustomPainter {
     maxLines: 1,
   )..layout();
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    final plotW = size.width - axisWidth;
-    final plotH = size.height - _xAxisHeight;
-    if (plotW <= 0 || plotH <= 0) return;
-
+  /// The value range drawn, padded 12% so the line never touches the edges.
+  (double lo, double hi, double pad) _range() {
     final values = <double>[
       for (final p in points) ...[?p.value, ?p.typicalLow, ?p.typicalHigh],
       ?average,
@@ -270,36 +272,90 @@ class TrendChartPainter extends CustomPainter {
       hi += 1;
     }
     final pad = (hi - lo) * 0.12;
-    lo -= pad;
-    hi += pad;
+    return (lo - pad, hi + pad, pad);
+  }
+
+  /// Two to four y-axis values on round steps (1, 2, 2.5 or 5 × 10^k) inside the data range,
+  /// so labels read "8,000" rather than "8,168".
+  List<double> _ticks() {
+    final (lo, hi, pad) = _range();
+    final dataLo = lo + pad, dataHi = hi - pad;
+    final step = niceStep((dataHi - dataLo) / 3);
+    final first = (dataLo / step).ceil() * step;
+    final ticks = [for (var v = first; v <= dataHi + step * 1e-6; v += step) v];
+    return ticks.isEmpty ? [dataLo, dataHi] : ticks;
+  }
+
+  /// The smallest of 1, 2, 2.5, 5 × 10^k that is at least [raw].
+  static double niceStep(double raw) {
+    if (raw <= 0 || !raw.isFinite) return 1;
+    final magnitude = math
+        .pow(10, (math.log(raw) / math.ln10).floor())
+        .toDouble();
+    for (final m in const [1.0, 2.0, 2.5, 5.0, 10.0]) {
+      if (m * magnitude >= raw) return m * magnitude;
+    }
+    return 10 * magnitude;
+  }
+
+  List<String> get _pillLabels => [
+    if (average != null) 'Avg ${format(average!)}',
+    if (goal != null) 'Goal ${format(goal!)}',
+  ];
+
+  /// The plot area: y-axis labels in a left gutter, the Avg/Goal pills in a right gutter, so
+  /// neither overlaps the data. Also used to map taps to points.
+  Rect plotRect(Size size) {
+    final left =
+        _ticks().map((v) => _text(format(v), axis).width).fold(0.0, math.max) +
+        _gap;
+    final pills = _pillLabels.map((l) => _text(l, text).width + 12);
+    final right = pills.isEmpty ? _gap : pills.fold(0.0, math.max) + _gap;
+    return Rect.fromLTRB(
+      left,
+      0,
+      size.width - right,
+      size.height - _xAxisHeight,
+    );
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final plot = plotRect(size);
+    if (plot.width <= 0 || plot.height <= 0) return;
+    final (lo, hi, _) = _range();
 
     final n = points.length;
-    double x(int i) => n <= 1 ? plotW / 2 : plotW * i / (n - 1);
-    double y(double v) => plotH - (v - lo) / (hi - lo) * plotH;
+    double x(int i) =>
+        plot.left + (n <= 1 ? plot.width / 2 : plot.width * i / (n - 1));
+    double y(double v) => plot.bottom - (v - lo) / (hi - lo) * plot.height;
 
-    // Horizontal grid and y labels.
+    // Horizontal grid, with y labels right-aligned in the left gutter.
     final gridPaint = Paint()
       ..color = grid
       ..strokeWidth = 1;
-    for (var k = 0; k < 3; k++) {
-      final v = lo + pad + (hi - lo - 2 * pad) * k / 2;
+    for (final v in _ticks()) {
       final gy = y(v);
-      canvas.drawLine(Offset(0, gy), Offset(plotW, gy), gridPaint);
+      canvas.drawLine(Offset(plot.left, gy), Offset(plot.right, gy), gridPaint);
       final tp = _text(format(v), axis);
-      tp.paint(canvas, Offset(plotW + 6, gy - tp.height / 2));
+      tp.paint(canvas, Offset(plot.left - _gap - tp.width, gy - tp.height / 2));
     }
 
     // X labels: first, middle, last.
     if (n > 0) {
       for (final i in {0, n ~/ 2, n - 1}) {
         final tp = _text(formatShortDate(points[i].date), axis);
-        final left = (x(i) - tp.width / 2).clamp(0.0, plotW - tp.width);
-        tp.paint(canvas, Offset(left, plotH + 4));
+        final left = (x(i) - tp.width / 2)
+            .clamp(plot.left, math.max(plot.left, plot.right - tp.width))
+            .toDouble();
+        tp.paint(canvas, Offset(left, plot.bottom + 4));
       }
     }
 
     canvas.save();
-    canvas.clipRect(Rect.fromLTWH(0, 0, plotW * progress + 4, size.height));
+    canvas.clipRect(
+      Rect.fromLTWH(0, 0, plot.left + plot.width * progress + 4, size.height),
+    );
 
     // Baseline band, broken where the band is missing.
     final bandPaint = Paint()..color = band;
@@ -372,13 +428,15 @@ class TrendChartPainter extends CustomPainter {
     }
     canvas.restore();
 
-    // Goal and period average: dashed lines with pill labels.
-    final g = goal;
-    if (g != null) {
-      _dashed(canvas, y(g), plotW, 'Goal ${format(g)}', left: true);
+    // Goal and period average: dashed lines across the plot, pill labels in the right gutter.
+    final pills = <(double, String)>[
+      if (goal != null) (y(goal!), 'Goal ${format(goal!)}'),
+      if (average != null) (y(average!), 'Avg ${format(average!)}'),
+    ];
+    for (final (dy, _) in pills) {
+      _dashed(canvas, dy, plot);
     }
-    final a = average;
-    if (a != null) _dashed(canvas, y(a), plotW, 'Avg ${format(a)}');
+    _pills(canvas, pills, plot, size);
 
     // Selected point: a 2px `surface` outline ring.
     final s = selected;
@@ -392,27 +450,51 @@ class TrendChartPainter extends CustomPainter {
     }
   }
 
-  void _dashed(
-    Canvas canvas,
-    double dy,
-    double width,
-    String label, {
-    bool left = false,
-  }) {
+  void _dashed(Canvas canvas, double dy, Rect plot) {
     final p = Paint()
       ..color = muted
       ..strokeWidth = 1.5;
-    for (var dx = 0.0; dx < width; dx += 8) {
-      canvas.drawLine(Offset(dx, dy), Offset(math.min(dx + 4, width), dy), p);
+    for (var dx = plot.left; dx < plot.right; dx += 8) {
+      canvas.drawLine(
+        Offset(dx, dy),
+        Offset(math.min(dx + 4, plot.right), dy),
+        p,
+      );
     }
-    final tp = _text(label, text);
-    final w = tp.width + 12, h = tp.height + 4;
-    final rect = Rect.fromLTWH(left ? 0 : width - w, dy - h / 2, w, h);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(rect, Radius.circular(h / 2)),
-      Paint()..color = pillFill,
-    );
-    tp.paint(canvas, Offset(rect.left + 6, rect.top + 2));
+  }
+
+  /// Pills sit just right of the plot, centred on their line; a second pill that would
+  /// overlap the first is pushed clear of it.
+  void _pills(
+    Canvas canvas,
+    List<(double, String)> pills,
+    Rect plot,
+    Size size,
+  ) {
+    Rect? previous;
+    for (final (dy, label) in pills) {
+      final tp = _text(label, text);
+      final w = tp.width + 12, h = tp.height + 4;
+      var rect = Rect.fromLTWH(plot.right + _gap, dy - h / 2, w, h);
+      final prev = previous;
+      if (prev != null && rect.overlaps(prev.inflate(2))) {
+        rect = rect.center.dy < prev.center.dy
+            ? rect.translate(0, prev.top - 2 - rect.bottom)
+            : rect.translate(0, prev.bottom + 2 - rect.top);
+      }
+      rect = rect.translate(
+        0,
+        rect.top < 0
+            ? -rect.top
+            : (rect.bottom > size.height ? size.height - rect.bottom : 0),
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, Radius.circular(h / 2)),
+        Paint()..color = pillFill,
+      );
+      tp.paint(canvas, Offset(rect.left + 6, rect.top + 2));
+      previous = rect;
+    }
   }
 
   @override

@@ -51,7 +51,7 @@ class HourlyBars extends StatelessWidget {
                 hourly: hourly,
                 nowHour: nowHour,
                 bar: color,
-                stub: c.sunken,
+                stub: c.track,
                 axis: c.border,
                 now: c.accent,
               ),

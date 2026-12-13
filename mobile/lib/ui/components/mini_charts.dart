@@ -121,6 +121,21 @@ class IntradayChart extends StatelessWidget {
               '${b.map((e) => e.min).reduce(math.min)} to '
               '${b.map((e) => e.max).reduce(math.max)} bpm'
               '${rhr == null ? '' : ', resting ${formatNumber(rhr)} bpm'}';
+    final textScaler = MediaQuery.textScalerOf(context);
+    final range = _IntradayPainter.labelRange(day);
+    double width(String s) =>
+        _IntradayPainter.measure(s, c.text, textScaler).width;
+    // Y labels (min, max) in a left gutter, the "Resting 58" pill in a right gutter.
+    final left = range == null
+        ? 0.0
+        : math.max(
+                width(formatNumber(range.$1)),
+                width(formatNumber(range.$2)),
+              ) +
+              _IntradayPainter.gap;
+    final right = rhr == null
+        ? 0.0
+        : width('Resting ${formatNumber(rhr)}') + 12 + _IntradayPainter.gap;
     return Semantics(
       label: label,
       container: true,
@@ -132,27 +147,33 @@ class IntradayChart extends StatelessWidget {
               size: const Size(double.infinity, 120),
               painter: _IntradayPainter(
                 day: day,
+                left: left,
+                right: right,
                 line: c.vitals,
                 reference: c.textMuted,
                 grid: c.border,
+                axis: c.textFaint,
                 labelColor: c.text,
-                pill: c.sunken,
-                textScaler: MediaQuery.textScalerOf(context),
+                pill: c.track,
+                textScaler: textScaler,
               ),
             ),
             const SizedBox(height: Space.s4),
-            Row(
-              children: [
-                for (final h in const [0, 6, 12, 18])
-                  Expanded(
-                    child: Text(
-                      formatHour(h, use24h: use24h),
-                      maxLines: 1,
-                      overflow: TextOverflow.clip,
-                      style: BasalType.caption.copyWith(color: c.textFaint),
+            Padding(
+              padding: EdgeInsets.only(left: left, right: right),
+              child: Row(
+                children: [
+                  for (final h in const [0, 6, 12, 18])
+                    Expanded(
+                      child: Text(
+                        formatHour(h, use24h: use24h),
+                        maxLines: 1,
+                        overflow: TextOverflow.clip,
+                        style: BasalType.caption.copyWith(color: c.textFaint),
+                      ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ],
         ),
@@ -164,36 +185,61 @@ class IntradayChart extends StatelessWidget {
 class _IntradayPainter extends CustomPainter {
   _IntradayPainter({
     required this.day,
+    required this.left,
+    required this.right,
     required this.line,
     required this.reference,
     required this.grid,
+    required this.axis,
     required this.labelColor,
     required this.pill,
     required this.textScaler,
   });
 
   final HeartRateDay day;
+
+  /// Gutters for the y labels and the resting pill.
+  final double left;
+  final double right;
   final Color line;
   final Color reference;
   final Color grid;
+  final Color axis;
   final Color labelColor;
   final Color pill;
   final TextScaler textScaler;
 
+  static const gap = 6.0;
+
+  static TextPainter measure(String s, Color color, TextScaler scaler) =>
+      TextPainter(
+        text: TextSpan(
+          text: s,
+          style: BasalType.caption.copyWith(color: color),
+        ),
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+
+  /// Lowest and highest 5-minute average of the day (the y-axis labels).
+  static (double, double)? labelRange(HeartRateDay day) {
+    final b = day.buckets;
+    if (b.isEmpty) return null;
+    return (
+      b.map((e) => e.avg).reduce(math.min),
+      b.map((e) => e.avg).reduce(math.max),
+    );
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawLine(
-      Offset(0, size.height - 1),
-      Offset(size.width, size.height - 1),
-      Paint()
-        ..color = grid
-        ..strokeWidth = 1,
-    );
+    final plot = Rect.fromLTRB(left, 0, size.width - right, size.height);
     final b = day.buckets;
-    if (b.isEmpty) return;
+    final labels = labelRange(day);
+    if (b.isEmpty || labels == null || plot.width <= 0) return;
     final rhr = day.restingHr;
-    var lo = b.map((e) => e.avg).reduce(math.min);
-    var hi = b.map((e) => e.avg).reduce(math.max);
+    var (lo, hi) = labels;
     if (rhr != null) {
       lo = math.min(lo, rhr);
       hi = math.max(hi, rhr);
@@ -203,8 +249,22 @@ class _IntradayPainter extends CustomPainter {
     lo -= pad;
     hi += pad;
     double x(DateTime wall) =>
-        (wall.hour * 60 + wall.minute) / (24 * 60) * size.width;
-    double y(double v) => size.height - (v - lo) / (hi - lo) * size.height;
+        plot.left + (wall.hour * 60 + wall.minute) / (24 * 60) * plot.width;
+    double y(double v) => plot.bottom - (v - lo) / (hi - lo) * plot.height;
+
+    // Min and max: faint grid lines with labels right-aligned in the left gutter.
+    for (final v in [labels.$1, labels.$2]) {
+      final gy = y(v);
+      canvas.drawLine(
+        Offset(plot.left, gy),
+        Offset(plot.right, gy),
+        Paint()
+          ..color = grid
+          ..strokeWidth = 1,
+      );
+      final tp = measure(formatNumber(v), axis, textScaler);
+      tp.paint(canvas, Offset(plot.left - gap - tp.width, gy - tp.height / 2));
+    }
 
     final paint = Paint()
       ..color = line
@@ -232,23 +292,20 @@ class _IntradayPainter extends CustomPainter {
       final dash = Paint()
         ..color = reference
         ..strokeWidth = 1.5;
-      for (var dx = 0.0; dx < size.width; dx += 8) {
+      for (var dx = plot.left; dx < plot.right; dx += 8) {
         canvas.drawLine(
           Offset(dx, ry),
-          Offset(math.min(dx + 4, size.width), ry),
+          Offset(math.min(dx + 4, plot.right), ry),
           dash,
         );
       }
-      final tp = TextPainter(
-        text: TextSpan(
-          text: 'Resting ${formatNumber(rhr)}',
-          style: BasalType.caption.copyWith(color: labelColor),
-        ),
-        textDirection: TextDirection.ltr,
-        textScaler: textScaler,
-      )..layout();
+      final tp = measure(
+        'Resting ${formatNumber(rhr)}',
+        labelColor,
+        textScaler,
+      );
       final w = tp.width + 12, h = tp.height + 4;
-      final rect = Rect.fromLTWH(size.width - w, ry - h / 2, w, h);
+      final rect = Rect.fromLTWH(plot.right + gap, ry - h / 2, w, h);
       canvas.drawRRect(
         RRect.fromRectAndRadius(rect, Radius.circular(h / 2)),
         Paint()..color = pill,
@@ -259,5 +316,8 @@ class _IntradayPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_IntradayPainter old) =>
-      old.day != day || old.line != line;
+      old.day != day ||
+      old.line != line ||
+      old.left != left ||
+      old.right != right;
 }

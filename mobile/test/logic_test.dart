@@ -197,6 +197,7 @@ void main() {
       typical: null,
       observed: null,
       verdict: v,
+      baselineDays: 30,
     );
 
     test('vitals summary', () {

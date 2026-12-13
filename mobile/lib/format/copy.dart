@@ -13,6 +13,11 @@ String? verdictText(Verdict v) => switch (v) {
   Verdict.noData => null,
 };
 
+/// "Learning your usual · 3 of 7 days" (docs/ux.md, building baseline).
+String learningText(int? baselineDays) => baselineDays == null
+    ? 'Learning your usual'
+    : 'Learning your usual · ${baselineDays.clamp(0, 7)} of 7 days';
+
 /// Used inside sentences: "within your usual 54 to 61".
 String verdictPhrase(Verdict v) => switch (v) {
   Verdict.below => 'below your usual',
@@ -146,9 +151,12 @@ String rangeSemantics({
   required Verdict verdict,
   required String Function(double) format,
   TypicalRange? typical,
+  int? baselineDays,
 }) {
   if (typical == null || verdict == Verdict.noBaseline) {
-    return '$value, still learning your usual';
+    return baselineDays == null
+        ? '$value, still learning your usual'
+        : '$value, still learning your usual, ${baselineDays.clamp(0, 7)} of 7 days';
   }
   return '$value, ${verdictPhrase(verdict)} '
       '${formatRange(format, typical.low, typical.high)}';

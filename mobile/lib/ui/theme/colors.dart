@@ -106,32 +106,30 @@ class BasalColors extends ThemeExtension<BasalColors> {
 
   Color band(Color metric) => metric.withValues(alpha: bandOpacity);
 
-  /// Grouped surfaces: a tinted two-layer shadow in light, none in dark.
-  List<BoxShadow> get surfaceShadow => brightness == Brightness.dark
-      ? const []
-      : [
-          BoxShadow(
-            color: text.withValues(alpha: 0.04),
-            offset: const Offset(0, 1),
-            blurRadius: 2,
-          ),
-          BoxShadow(
-            color: text.withValues(alpha: 0.05),
-            offset: const Offset(0, 8),
-            blurRadius: 24,
-          ),
-        ];
+  /// Grouped surfaces: a soft tinted two-layer shadow in light, none in dark (surfaces stand
+  /// out by lightness). Blur only, never spread.
+  List<BoxShadow> get surfaceShadow =>
+      brightness == Brightness.dark ? const [] : [_smallShadow, _largeShadow];
 
-  /// Bottom sheets add an upward shadow in light.
-  List<BoxShadow> get sheetShadow => brightness == Brightness.dark
-      ? const []
-      : [
-          BoxShadow(
-            color: text.withValues(alpha: 0.08),
-            offset: const Offset(0, -8),
-            blurRadius: 32,
-          ),
-        ];
+  /// Small controls on a track (the segmented thumb): the small layer only.
+  List<BoxShadow> get thumbShadow =>
+      brightness == Brightness.dark ? const [] : [_smallShadow];
+
+  BoxShadow get _smallShadow => BoxShadow(
+    color: text.withValues(alpha: 0.04),
+    offset: const Offset(0, 1),
+    blurRadius: 2,
+  );
+
+  BoxShadow get _largeShadow => BoxShadow(
+    color: text.withValues(alpha: 0.05),
+    offset: const Offset(0, 8),
+    blurRadius: 24,
+  );
+
+  /// Score ring and RangeBar tracks. `sunken` all but vanishes on the dark `surface` (and
+  /// swallows the 18% band), so dark uses `border`.
+  Color get track => brightness == Brightness.dark ? border : sunken;
 
   @override
   BasalColors copyWith() => this;

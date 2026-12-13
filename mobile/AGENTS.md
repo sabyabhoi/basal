@@ -39,9 +39,10 @@ Read the repo-root `AGENTS.md`, `CONTEXT.md`, `PRODUCT.md` and `DESIGN.md` first
 
 ## Gotchas
 - `phosphor_flutter`'s Dart API extends `IconData`, which is a final class in this Flutter, so importing it fails to compile. The app depends on it only for its bundled fonts and defines the glyphs it uses in `lib/ui/theme/icons.dart` (`PhosphorRegular` / `PhosphorFill`, package `phosphor_flutter`). New icon: copy its code point from the package's `phosphor_icons_regular.dart`.
-- `ValueUnit` renders `58` and `bpm` as one `Text.rich`, so tests find `'58 bpm'`; verdict tags start with a dot `WidgetSpan`, so use `find.textContaining('Above usual')`.
+- `MetricRow` draws the value (`58`) and unit (`bpm`) as separate `Text`s, with the unit in a fixed-width slot and a minimum value-column width, so values and RangeBars line up down a list; find rows by their semantics label (`'Resting heart rate, 58 bpm, ...'`). `ValueUnit` (Last night, detail heroes) is one `Text.rich` (`'7h 0m asleep'`). The out-of-range verdict starts with a caret icon `WidgetSpan`, so use `find.textContaining('Above usual')`.
+- `flutter_test` disables BoxShadow blur (`debugDisableShadows`); widget tests don't care, the screenshot harness turns it off and back on so shadows render soft.
 - `IndexedStack` keeps all four tabs built; finders skip the offstage ones. All tabs load their data on start.
 - Re-pumping `App` in one test needs a fresh key (the harness adds `UniqueKey()`), or the old State survives.
 - Bed and wake times use `Stamp.wall` (the clock where the event happened); "Synced 12 min ago" uses `Stamp.instant`.
-- Steps have no `observed` range or verdict in the contract: the RangeBar track is built around the typical band and the verdict is derived from `typical` (same rule as the server).
+- Steps use the server's `verdict` and `observed`; only sleep stage tiles and time asleep still derive a verdict in the app from their typical range. "Learning your usual · n of 7 days" comes from `baseline_days`.
 - `flutter create` files such as `local.properties` and `Generated.xcconfig` are git-ignored and come back with `flutter pub get` or a build.

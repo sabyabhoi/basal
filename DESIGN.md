@@ -91,7 +91,7 @@ Why not others: Inter and system fonts are the reflex choice; Geist has become t
   - Grouped surfaces and sheets: **20** radius (sheet top corners 28).
   - Interactive controls (buttons, segmented pills, chips, the day pager): **full pill**.
   - Text inputs: **14**.
-  - Chart bars: **4** at the top.
+  - Chart bars: **4** at the top. Hypnogram stage blocks: **3**.
   
   No other radii.
 - **Containers:** a surface groups content only when the group is a real unit (the ring trio, a list of vitals rows). Rows inside a surface are split by hairline dividers, never by nested surfaces. Charts sit directly on `bg` with no box.
@@ -102,7 +102,7 @@ Why not others: Inter and system fonts are the reflex choice; Geist has become t
 
 ## 5. Iconography
 
-**Phosphor** (`phosphor_flutter`), *Regular* weight everywhere (*Fill* only for the selected bottom-nav icon), at 20px in rows and 24px in navigation. No emoji anywhere, and no hand-drawn icon paths.
+**Phosphor**, *Regular* weight everywhere (*Fill* only for the selected bottom-nav icon and the ▲/▼ verdict carets), at 20px in rows and 24px in navigation. No emoji anywhere, and no hand-drawn icon paths. `phosphor_flutter` 2.1.0 does not compile on Flutter 3.50 (its icon class extends the now-final `IconData`). The app depends on it only for its icon fonts and declares the code points it uses in `mobile/lib/ui/theme/icons.dart`. Add new icons there.
 
 | Concept | Phosphor icon |
 |---|---|
@@ -125,12 +125,12 @@ Why not others: Inter and system fonts are the reflex choice; Geist has become t
 Each component has all its states (default, pressed, focused, disabled, loading, empty, error) built and covered by a widget test.
 
 - **ScoreRing.** A 270° arc that opens at the bottom.
-  - Track: `sunken`, stroke 10 (small ring 64px) or 16 (hero ring 200px).
-  - Fill: the metric colour with round caps. A 2px `textMuted` tick on the track marks the user's 30-day average score: the band idea in ring form.
-  - Centre: the value in `display` (hero) or `value` (small), then the label in `label` and `textMuted`.
-  - No value: an empty track with "–" and a reason line ("Needs 7 nights", "No sleep recorded").
+  - Track (the `track` token, shared with RangeBar and the future-hour stubs): `sunken` in light, `border` in dark. A hero ring drawn on the sky wash uses `border` in both themes, because `sunken` disappears against the wash. Stroke 8 on a 72px small ring and 14 on a 200px hero ring.
+  - Fill: the metric colour with round caps. A tick marks the user's 30-day average score: the band idea in ring form. It is 3px wide, `textMuted`, and 2px longer than the stroke is wide.
+  - Small rings (the Today trio): value in `value` and label in `label` `textMuted`, both **below** the ring, because "8,412" does not fit inside 72px. Hero ring: value in `display` inside the ring, label below it.
+  - No value: an empty track, with "–" on the value line and a reason line ("Needs 7 nights", "No sleep recorded").
   - Semantics: "Recovery 72 of 100, Recovered".
-- **RangeBar** (signature). A thin 6px `sunken` track. The baseline band is drawn as a segment in the metric colour at band opacity, and the current value as a 10px dot.
+- **RangeBar** (signature). A thin 6px `track`. The baseline band is drawn as a segment in the metric colour at band opacity, and the current value as a 10px dot. In a MetricRow it spans the label column, under the label.
   - In range: the dot is filled `text`.
   - Out of range: the dot is filled `attention`, with a `surface` 2px ring.
   - The track spans from the lowest to the highest value seen in the last 90 days.

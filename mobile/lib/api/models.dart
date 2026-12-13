@@ -230,6 +230,7 @@ class VitalReading {
     required this.typical,
     required this.observed,
     required this.verdict,
+    required this.baselineDays,
   });
 
   factory VitalReading.fromJson(Json json) => VitalReading(
@@ -239,6 +240,7 @@ class VitalReading {
     typical: TypicalRange.maybe(json['typical']),
     observed: ObservedRange.maybe(json['observed']),
     verdict: Verdict.parse(json['verdict']),
+    baselineDays: json['baseline_days'] as int,
   );
 
   final VitalMetric metric;
@@ -247,6 +249,9 @@ class VitalReading {
   final TypicalRange? typical;
   final ObservedRange? observed;
   final Verdict verdict;
+
+  /// Values in the 30-day baseline window; below 7 there is no typical range yet.
+  final int baselineDays;
 }
 
 class ScoreComponent {
@@ -449,36 +454,29 @@ class SleepDetail {
 }
 
 class StepsSummary {
-  const StepsSummary({
-    required this.count,
-    required this.goal,
-    required this.distanceM,
-    required this.typical,
-  });
-
-  factory StepsSummary.fromJson(Json json) => StepsSummary(
-    count: json['count'] as int?,
-    goal: json['goal'] as int,
-    distanceM: json['distance_m'] as int?,
-    typical: TypicalRange.maybe(json['typical']),
-  );
+  StepsSummary.fromJson(Json json)
+    : count = json['count'] as int?,
+      goal = json['goal'] as int,
+      distanceM = json['distance_m'] as int?,
+      typical = TypicalRange.maybe(json['typical']),
+      observed = ObservedRange.maybe(json['observed']),
+      verdict = Verdict.parse(json['verdict']),
+      baselineDays = json['baseline_days'] as int;
 
   final int? count;
   final int goal;
   final int? distanceM;
   final TypicalRange? typical;
+  final ObservedRange? observed;
+  final Verdict verdict;
+  final int baselineDays;
 }
 
 class StepsDay extends StepsSummary {
-  StepsDay.fromJson(Json json)
+  StepsDay.fromJson(super.json)
     : date = parseDate(json['date'] as String),
       hourly = [for (final h in json['hourly'] as List) h as int?],
-      super(
-        count: json['count'] as int?,
-        goal: json['goal'] as int,
-        distanceM: json['distance_m'] as int?,
-        typical: TypicalRange.maybe(json['typical']),
-      );
+      super.fromJson();
 
   final DateTime date;
 

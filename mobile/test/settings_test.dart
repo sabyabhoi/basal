@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:basal/ui/theme/theme.dart';
 
 import 'support/fake_server.dart';
 import 'support/harness.dart';
@@ -82,6 +83,17 @@ void main() {
       expect(find.text('Settings'), findsNothing);
     });
   }
+
+  testWidgets('Disconnect reads in error, Sync now in accent', (tester) async {
+    final server = FakeServer()..seedToday(today);
+    await pumpApp(tester, server);
+    await openSettings(tester);
+
+    Color colorOf(String label) =>
+        tester.widget<Text>(find.text(label)).style!.color!;
+    expect(colorOf('Disconnect'), BasalColors.light.error);
+    expect(colorOf('Sync now'), BasalColors.light.accent);
+  });
 
   testWidgets('disconnect can be cancelled inline', (tester) async {
     final server = FakeServer()..seedToday(today);

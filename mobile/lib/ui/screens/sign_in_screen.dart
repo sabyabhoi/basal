@@ -150,6 +150,7 @@ class _SignInScreenState extends State<SignInScreen> {
                     alignment: AlignmentDirectional.centerStart,
                     child: LinkButton(
                       label: 'How do I get an account?',
+                      flush: true,
                       onPressed: () =>
                           setState(() => _showAccountHelp = !_showAccountHelp),
                     ),
@@ -176,13 +177,12 @@ class _SignInScreenState extends State<SignInScreen> {
           'Server: ${serverHost(widget.session.serverUrl)}',
           style: BasalType.label.copyWith(color: c.textMuted),
         ),
-        if (!_editingServer) ...[
-          Text(' · ', style: BasalType.label.copyWith(color: c.textMuted)),
+        // The text button's own 8px side padding is the gap; no separator glyph.
+        if (!_editingServer)
           LinkButton(
             label: 'Change',
             onPressed: () => setState(() => _editingServer = true),
           ),
-        ],
       ],
     );
   }

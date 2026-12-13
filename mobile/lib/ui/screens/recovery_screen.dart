@@ -99,6 +99,7 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
                               score: t.recoveryScore,
                               color: c.recovery,
                               hero: true,
+                              onWash: true,
                             ),
                             const SizedBox(height: Space.s8),
                             Text(

@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 /// Phosphor icons (DESIGN.md §5), drawn from the font files that ship in the
 /// `phosphor_flutter` package. Its Dart API extends `IconData`, which is a final class from
 /// Flutter 3.4x on, so the app defines the glyphs it uses here instead of importing it.
-/// Regular weight everywhere; [PhFill] only for the selected bottom-nav icon.
+/// Regular weight everywhere; [PhFill] for the selected bottom-nav icon and verdict carets.
 abstract final class Ph {
   static const _family = 'PhosphorRegular';
   static const _package = 'phosphor_flutter';
@@ -127,7 +127,8 @@ abstract final class Ph {
   );
 }
 
-/// Fill weight, for the selected bottom-nav destination only.
+/// Fill weight: the selected bottom-nav destination, and the ▲/▼ carets beside an
+/// out-of-range verdict (Instrument Sans has no triangle glyphs).
 abstract final class PhFill {
   static const _family = 'PhosphorFill';
   static const _package = 'phosphor_flutter';
@@ -149,6 +150,20 @@ abstract final class PhFill {
   );
   static const sneakerMove = IconData(
     0xed60,
+    fontFamily: _family,
+    fontPackage: _package,
+  );
+
+  /// Above usual.
+  static const caretUp = IconData(
+    0xe13c,
+    fontFamily: _family,
+    fontPackage: _package,
+  );
+
+  /// Below usual.
+  static const caretDown = IconData(
+    0xe136,
     fontFamily: _family,
     fontPackage: _package,
   );

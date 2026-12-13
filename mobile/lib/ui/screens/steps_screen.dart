@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../api/models.dart';
+import '../../format/copy.dart';
 import '../../format/format.dart';
 import '../../state/resource.dart';
 import '../../state/trend_controller.dart';
@@ -124,7 +125,7 @@ class _StepsScreenState extends State<StepsScreen>
     final c = context.colors;
     final count = d.count;
     final distance = d.distanceM;
-    final verdict = stepsVerdict(d);
+    final verdict = d.verdict;
     final now = services.now();
     return [
       Semantics(
@@ -154,11 +155,22 @@ class _StepsScreenState extends State<StepsScreen>
               ),
             if (count != null) ...[
               const SizedBox(height: Space.s4),
-              VerdictTag(verdict: verdict),
+              VerdictTag(verdict: verdict, baselineDays: d.baselineDays),
             ],
           ],
         ),
       ),
+      if (count != null) ...[
+        const SizedBox(height: Space.s16),
+        StepsRangeBar(steps: d),
+        const SizedBox(height: Space.s8),
+        Text(
+          d.typical == null
+              ? learningText(d.baselineDays)
+              : 'Your usual: ${formatRange(formatNumber, d.typical!.low, d.typical!.high)} steps',
+          style: BasalType.caption.copyWith(color: c.textMuted),
+        ),
+      ],
       sectionGap,
       Section(
         title: 'By hour',
@@ -166,23 +178,6 @@ class _StepsScreenState extends State<StepsScreen>
           hourly: d.hourly,
           color: c.steps,
           nowHour: services.day.isToday ? now.hour : null,
-        ),
-      ),
-      sectionGap,
-      Section(
-        title: 'Your usual',
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            StepsRangeBar(steps: d),
-            const SizedBox(height: Space.s8),
-            Text(
-              d.typical == null
-                  ? 'Learning your usual'
-                  : 'Your usual: ${formatRange(formatNumber, d.typical!.low, d.typical!.high)} steps',
-              style: BasalType.body.copyWith(color: c.textMuted),
-            ),
-          ],
         ),
       ),
     ];

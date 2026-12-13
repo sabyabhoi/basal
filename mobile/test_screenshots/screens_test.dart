@@ -79,7 +79,10 @@ double? _seriesValue(String metric, DateTime d) {
   final i = _dayIndex(d);
   if (i % 17 == 5) return null;
   final (base, amp) = _metric[metric]!;
-  final wave = math.sin(i * 0.9) * 0.7 + math.sin(i * 2.3 + 1) * 0.5;
+  // A different phase per metric, so the sparklines don't all share one shape.
+  final phase = _metric.keys.toList().indexOf(metric) * 1.7;
+  final wave =
+      math.sin(i * 0.9 + phase) * 0.7 + math.sin(i * 2.3 + 1 + phase) * 0.5;
   final v = base + amp * wave;
   return switch (metric) {
     'steps' || 'distance' || 'sleep_duration' => v.roundToDouble(),
@@ -224,13 +227,16 @@ const _hourly = [
   1212,
 ];
 
-void _seedSteps(FakeServer s) {
-  final steps = {
-    'count': 8412,
-    'goal': s.stepGoal,
-    'distance_m': 6120,
-    'typical': FakeServer.typical(6200, 9800),
-  };
+void _seedSteps(FakeServer s, {required bool buildingBaseline}) {
+  final steps = FakeServer.steps(
+    count: 8412,
+    goal: s.stepGoal,
+    distance: 6120,
+    typical: buildingBaseline ? null : FakeServer.typical(6200, 9800),
+    min: 2300,
+    max: 15600,
+    baselineDays: buildingBaseline ? 3 : null,
+  );
   s.todays[_day]!['steps'] = steps;
   s.stepDays[_day] = {
     ...steps,
@@ -271,7 +277,7 @@ FakeServer _realistic({bool buildingBaseline = false}) {
     ..seriesBand = _seriesBand;
   s.seedToday(_day, buildingBaseline: buildingBaseline);
   _seedSleep(s);
-  _seedSteps(s);
+  _seedSteps(s, buildingBaseline: buildingBaseline);
   _seedHeartRate(s);
   return s;
 }
@@ -299,6 +305,9 @@ Future<void> _shoot(
     ..padding = const FakeViewPadding(top: 47 * 3, bottom: 34 * 3)
     ..viewPadding = const FakeViewPadding(top: 47 * 3, bottom: 34 * 3);
   addTearDown(tester.view.reset);
+  // flutter_test draws BoxShadows without blur (debugDisableShadows) for stable goldens;
+  // review screenshots need the real soft shadows. Restored before the test ends.
+  debugDisableShadows = false;
   if (textScale != 1) {
     tester.platformDispatcher.textScaleFactorTestValue = textScale;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
@@ -340,6 +349,7 @@ Future<void> _shoot(
       ..createSync(recursive: true)
       ..writeAsBytesSync(png!.buffer.asUint8List());
   });
+  debugDisableShadows = true;
   // ignore: avoid_print
   print('wrote ${file.path}');
 }

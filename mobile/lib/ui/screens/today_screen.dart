@@ -226,10 +226,10 @@ class _TodaySkeleton extends StatelessWidget {
           painter: ScoreRingPainter(
             progress: null,
             average: null,
-            stroke: 10,
-            track: c.sunken,
-            fill: c.sunken,
-            tick: c.sunken,
+            stroke: ScoreRing.smallStroke,
+            track: c.track,
+            fill: c.track,
+            tick: c.track,
           ),
         ),
         const SizedBox(height: Space.s8),
@@ -426,12 +426,14 @@ ScoreRing scoreRing({
   required Score score,
   required Color color,
   bool hero = false,
+  bool onWash = false,
 }) {
   final v = score.value;
   final avg = score.average;
   return ScoreRing(
     color: color,
     hero: hero,
+    onWash: onWash,
     progress: v == null ? null : v / 100,
     average: avg == null ? null : avg / 100,
     value: v?.toString(),
@@ -474,7 +476,8 @@ class _LastNight extends StatelessWidget {
       child: Semantics(
         button: true,
         label:
-            'Last night, $range, ${formatDuration(s.asleepMin)} asleep. Opens Sleep',
+            'Last night, $range, ${formatDuration(s.asleepMin)} asleep. '
+            '${StageBar.describe(s)}. Opens Sleep',
         onTap: onTap,
         excludeSemantics: true,
         child: InkWell(
@@ -530,7 +533,8 @@ class _StepsRow extends StatelessWidget {
       color: c.steps,
       label: 'Steps',
       value: count == null ? null : formatNumber(count),
-      verdict: stepsVerdict(steps),
+      verdict: steps.verdict,
+      baselineDays: steps.baselineDays,
       semanticLabel: stepsSemantics(steps),
       rangeBar: count == null ? null : StepsRangeBar(steps: steps),
       below: distance == null

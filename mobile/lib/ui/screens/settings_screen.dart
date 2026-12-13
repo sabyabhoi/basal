@@ -199,6 +199,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!_confirmDisconnect) {
       return _ActionRow(
         label: 'Disconnect',
+        destructive: true,
         onTap: () => setState(() => _confirmDisconnect = true),
       );
     }
@@ -365,6 +366,7 @@ class _ActionRow extends StatelessWidget {
     required this.onTap,
     this.icon,
     this.busy = false,
+    this.destructive = false,
     this.footnote,
   });
 
@@ -372,12 +374,19 @@ class _ActionRow extends StatelessWidget {
   final VoidCallback? onTap;
   final IconData? icon;
   final bool busy;
+
+  /// Destructive actions (Disconnect) read in `error` instead of `accent`.
+  final bool destructive;
   final String? footnote;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final color = onTap == null ? c.textFaint : c.accent;
+    final color = onTap == null
+        ? c.textFaint
+        : destructive
+        ? c.error
+        : c.accent;
     return Semantics(
       button: true,
       enabled: onTap != null && !busy,

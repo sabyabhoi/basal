@@ -378,6 +378,15 @@ class FakeServer {
     'detail': detail,
   };
 
+  /// The server's verdict rule for a value against a typical range.
+  static String verdictOf(num? value, Json? typical) {
+    if (value == null) return 'no_data';
+    if (typical == null) return 'no_baseline';
+    if (value < (typical['low'] as num)) return 'below';
+    if (value > (typical['high'] as num)) return 'above';
+    return 'within';
+  }
+
   static Json vital(
     String metric,
     double? value, {
@@ -385,6 +394,7 @@ class FakeServer {
     double? min,
     double? max,
     String? verdict,
+    int? baselineDays,
   }) {
     final unit = switch (metric) {
       'resting_hr' => 'bpm',
@@ -393,27 +403,35 @@ class FakeServer {
       'breathing_rate' => 'br/min',
       _ => '°C',
     };
-    String v;
-    if (value == null) {
-      v = 'no_data';
-    } else if (typical == null) {
-      v = 'no_baseline';
-    } else if (value < (typical['low'] as num)) {
-      v = 'below';
-    } else if (value > (typical['high'] as num)) {
-      v = 'above';
-    } else {
-      v = 'within';
-    }
     return {
       'metric': metric,
       'value': value,
       'unit': unit,
       'typical': typical,
       'observed': min == null ? null : {'min': min, 'max': max},
-      'verdict': verdict ?? v,
+      'verdict': verdict ?? verdictOf(value, typical),
+      'baseline_days': baselineDays ?? (typical == null ? 0 : 30),
     };
   }
+
+  /// A `StepsSummary`: the verdict follows the server's rule from [typical].
+  static Json steps({
+    required int? count,
+    required int goal,
+    int? distance,
+    Json? typical,
+    double? min,
+    double? max,
+    int? baselineDays,
+  }) => {
+    'count': count,
+    'goal': goal,
+    'distance_m': distance,
+    'typical': typical,
+    'observed': min == null ? null : {'min': min, 'max': max},
+    'verdict': verdictOf(count, typical),
+    'baseline_days': baselineDays ?? (typical == null ? 0 : 30),
+  };
 
   /// The default night: 23:42 to 07:12, 7h 12m asleep, Awake 18m, REM 1h 35m, Light 4h 0m,
   /// Deep 1h 37m.
@@ -550,24 +568,31 @@ class FakeServer {
               ],
             ),
       'last_sleep': sleepSummary(date, classic: classic),
-      'steps': {
-        'count': 8412,
-        'goal': stepGoal,
-        'distance_m': 6120,
-        'typical': t(6000, 9500),
-      },
+      'steps': steps(
+        count: 8412,
+        goal: stepGoal,
+        distance: 6120,
+        typical: t(6000, 9500),
+        min: 2100,
+        max: 14800,
+        baselineDays: buildingBaseline ? 3 : null,
+      ),
       'vitals': [
-        vital('resting_hr', 58, typical: t(54, 61), min: 52, max: 66),
-        vital('hrv', 72, typical: t(58, 68), min: 45, max: 80),
-        vital('spo2', 96.4, typical: t(95.2, 97.4), min: 94, max: 98),
-        vital(
-          'breathing_rate',
-          14.2,
-          typical: t(13.6, 14.8),
-          min: 12.8,
-          max: 15.6,
-        ),
-        vital('skin_temp', 0.4, typical: t(-0.3, 0.5), min: -1, max: 1.2),
+        for (final (metric, value, low, high, min, max) in [
+          ('resting_hr', 58.0, 54.0, 61.0, 52.0, 66.0),
+          ('hrv', 72.0, 58.0, 68.0, 45.0, 80.0),
+          ('spo2', 96.4, 95.2, 97.4, 94.0, 98.0),
+          ('breathing_rate', 14.2, 13.6, 14.8, 12.8, 15.6),
+          ('skin_temp', 0.4, -0.3, 0.5, -1.0, 1.2),
+        ])
+          vital(
+            metric,
+            value,
+            typical: t(low, high),
+            min: min,
+            max: max,
+            baselineDays: buildingBaseline ? 3 : null,
+          ),
       ],
       'last_sync_at': lastSyncAt,
     };
@@ -586,12 +611,7 @@ class FakeServer {
       reason: 'no_hrv',
     ),
     'last_sleep': null,
-    'steps': {
-      'count': null,
-      'goal': stepGoal,
-      'distance_m': null,
-      'typical': null,
-    },
+    'steps': steps(count: null, goal: stepGoal),
     'vitals': [for (final m in VitalMetric.values) vital(m.wire, null)],
     'last_sync_at': lastSyncAt,
   };
@@ -650,10 +670,14 @@ class FakeServer {
   void seedSteps(String date) {
     stepDays[date] = {
       'date': date,
-      'count': 8412,
-      'goal': stepGoal,
-      'distance_m': 6120,
-      'typical': typical(6000, 9500),
+      ...steps(
+        count: 8412,
+        goal: stepGoal,
+        distance: 6120,
+        typical: typical(6000, 9500),
+        min: 2100,
+        max: 14800,
+      ),
       'hourly': [
         for (var h = 0; h < 24; h++)
           h < 7 ? 0 : (h <= 10 ? 900 + h * 10 : null),
@@ -663,10 +687,7 @@ class FakeServer {
 
   Json emptySteps(String date) => {
     'date': date,
-    'count': null,
-    'goal': stepGoal,
-    'distance_m': null,
-    'typical': null,
+    ...steps(count: null, goal: stepGoal),
     'hourly': List<int?>.filled(24, null),
   };
 

@@ -72,6 +72,7 @@ class ConnectScreen extends StatelessWidget {
                           alignment: AlignmentDirectional.centerStart,
                           child: LinkButton(
                             label: 'Setup guide',
+                            flush: true,
                             onPressed: () => services.open(Links.setupGuide),
                           ),
                         ),
@@ -101,6 +102,7 @@ class ConnectScreen extends StatelessWidget {
                     alignment: AlignmentDirectional.centerStart,
                     child: LinkButton(
                       label: 'Sign out',
+                      flush: true,
                       onPressed: services.session.logout,
                     ),
                   ),

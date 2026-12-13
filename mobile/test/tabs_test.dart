@@ -194,12 +194,18 @@ void main() {
       await tester.tap(find.text('1W'));
       await tester.pumpAndSettle();
 
-      final chart = find.byType(TrendChart);
-      await tester.ensureVisible(chart);
-      final box = tester.getRect(chart);
+      final paint = find.descendant(
+        of: find.byType(TrendChart),
+        matching: find.byType(CustomPaint),
+      );
+      await tester.ensureVisible(paint);
+      final box = tester.getRect(paint);
+      final plot =
+          (tester.widget<CustomPaint>(paint).painter! as TrendChartPainter)
+              .plotRect(box.size);
       // The last point (today) sits at the right edge of the plot.
       await tester.tapAt(
-        Offset(box.right - TrendChartPainter.axisWidth - 1, box.bottom - 40),
+        box.topLeft + Offset(plot.right - 1, plot.bottom - 20),
       );
       await tester.pumpAndSettle();
 

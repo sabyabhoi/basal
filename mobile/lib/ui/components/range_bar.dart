@@ -52,7 +52,7 @@ class RangeBar extends StatelessWidget {
           child: CustomPaint(
             painter: RangeBarPainter(
               geometry: g,
-              track: c.sunken,
+              track: c.track,
               band: c.band(color),
               dot: outOfRange ? c.attention : c.text,
               ring: outOfRange ? c.surface : null,

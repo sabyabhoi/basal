@@ -1,5 +1,7 @@
 // Today: values, verdicts, states, banners, pull to refresh, reduced motion, large text.
+import 'package:basal/ui/components/hypnogram.dart';
 import 'package:basal/ui/components/score_ring.dart';
+import 'package:basal/ui/theme/theme.dart';
 import 'package:basal/ui/screens/recovery_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -37,8 +39,9 @@ void main() {
       findsOne,
     );
     expect(find.text('7h 12m asleep'), findsOne);
-    expect(find.text('58 bpm'), findsOne);
-    expect(find.text('+0.4 °C'), findsOne);
+    expect(find.text('58'), findsOne);
+    expect(find.text('+0.4'), findsOne);
+    expect(find.text('°C'), findsOne);
     expect(find.text('8,412'), findsWidgets);
     expect(find.text('6.1 km'), findsOne);
     // HRV is the one out-of-range vital: text verdict, never colour alone.
@@ -53,6 +56,52 @@ void main() {
       ),
       findsWidgets,
     );
+  });
+
+  testWidgets('vital values line up; the verdict uses a caret icon', (
+    tester,
+  ) async {
+    final server = FakeServer()..seedToday(today);
+    await pumpApp(tester, server);
+
+    // Units sit in a fixed slot, so every value ends at the same x.
+    final rights = {
+      for (final v in ['58', '96.4', '14.2', '+0.4'])
+        tester.getRect(find.text(v)).right,
+    };
+    expect(rights, hasLength(1));
+    expect(find.byIcon(PhFill.caretUp), findsOne);
+    expect(find.textContaining('▲'), findsNothing);
+  });
+
+  testWidgets('last night shows the stacked stage bar', (tester) async {
+    final server = FakeServer()..seedToday(today);
+    await pumpApp(tester, server);
+
+    final bar = find.byType(StageBar);
+    expect(tester.getSize(bar).height, StageBar.height);
+    expect(tester.getSize(bar).width, greaterThan(100));
+    expect(
+      find.bySemanticsLabel(
+        RegExp(r'^Last night, .*Stages: Awake 18m, REM 1h 35m, Light 4h 0m'),
+      ),
+      findsOne,
+    );
+  });
+
+  testWidgets('steps use the server verdict and observed range', (
+    tester,
+  ) async {
+    final server = FakeServer()..seedToday(today);
+    // The server decides: say "above" even though 8,412 is inside the band here.
+    (server.todays[today]!['steps'] as Map)['verdict'] = 'above';
+    await pumpApp(tester, server);
+
+    expect(
+      find.bySemanticsLabel(RegExp(r'^Steps, 8,412 steps, above your usual')),
+      findsOne,
+    );
+    expect(find.textContaining('Above usual'), findsNWidgets(2));
   });
 
   testWidgets('How this is calculated expands inline', (tester) async {
@@ -72,8 +121,14 @@ void main() {
     final server = FakeServer()..seedToday(today, buildingBaseline: true);
     await pumpApp(tester, server);
 
-    expect(find.text('58 bpm'), findsOne);
-    expect(find.textContaining('Learning your usual'), findsWidgets);
+    expect(find.text('58'), findsOne);
+    expect(find.text('Learning your usual · 3 of 7 days'), findsNWidgets(6));
+    expect(
+      find.bySemanticsLabel(
+        'Resting heart rate, 58 bpm, still learning your usual, 3 of 7 days',
+      ),
+      findsOne,
+    );
     expect(find.text('Needs 7 days'), findsOne);
     expect(find.bySemanticsLabel('Recovery, no score, Needs 7 days'), findsOne);
     expect(find.textContaining('Above usual'), findsNothing);

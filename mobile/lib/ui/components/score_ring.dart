@@ -5,11 +5,11 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/theme.dart';
 
 /// A 270° ring that opens at the bottom (DESIGN.md §6). The fill sweeps from 0 to its value in
-/// 600 ms on first load (at once under reduced motion). A 2px `textMuted` tick marks the
-/// 30-day average.
+/// 600 ms on first load (at once under reduced motion). A 3px `textMuted` tick, 2px longer
+/// than the track is wide, marks the 30-day average. The track colour is `colors.track`.
 ///
-/// Small rings (64px, the Today trio) put the value and label below the ring; the hero ring
-/// (200px) holds the value in `display` with the label under it in the centre.
+/// Small rings (72px, stroke 8: the Today trio) put the value and label below the ring; the
+/// hero ring (200px, stroke 14) holds the value in `display` with the label under it.
 class ScoreRing extends StatelessWidget {
   const ScoreRing({
     super.key,
@@ -21,6 +21,7 @@ class ScoreRing extends StatelessWidget {
     this.reason,
     this.average,
     this.hero = false,
+    this.onWash = false,
   });
 
   final Color color;
@@ -41,16 +42,22 @@ class ScoreRing extends StatelessWidget {
   final double? average;
 
   final bool hero;
+
+  /// Drawn on the sky wash (Recovery detail): the track uses `border` in both themes, since
+  /// `sunken` vanishes on the light wash.
+  final bool onWash;
   final String semanticLabel;
 
-  static const smallSize = 64.0;
+  static const smallSize = 72.0;
   static const heroSize = 200.0;
+  static const smallStroke = 8.0;
+  static const heroStroke = 14.0;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final size = hero ? heroSize : smallSize;
-    final stroke = hero ? 16.0 : 10.0;
+    final stroke = hero ? heroStroke : smallStroke;
     final target = (progress ?? 0).clamp(0.0, 1.0);
     final ring = TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: target),
@@ -62,18 +69,22 @@ class ScoreRing extends StatelessWidget {
           progress: progress == null ? null : t,
           average: average,
           stroke: stroke,
-          track: c.sunken,
+          track: onWash ? c.border : c.track,
           fill: color,
           tick: c.textMuted,
         ),
         child: child,
       ),
+      // Small rings keep their centre empty; the value (or "–") sits in the value line
+      // below, so the three labels in the trio stay on one baseline.
       child: SizedBox.square(
         dimension: size,
-        child: Padding(
-          padding: EdgeInsets.all(stroke + (hero ? Space.s16 : Space.s4)),
-          child: hero ? _heroCentre(c) : _smallCentre(c),
-        ),
+        child: hero
+            ? Padding(
+                padding: EdgeInsets.all(stroke + Space.s16),
+                child: _heroCentre(c),
+              )
+            : null,
       ),
     );
     final below = hero ? null : _smallBelow(c);
@@ -92,23 +103,18 @@ class ScoreRing extends StatelessWidget {
     );
   }
 
-  Widget? _smallCentre(BasalColors c) => value == null
-      ? Center(
-          child: Text('–', style: BasalType.value.copyWith(color: c.textMuted)),
-        )
-      : null;
-
   Widget _smallBelow(BasalColors c) {
     final v = value;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (v != null)
-          Text(
-            v,
-            textAlign: TextAlign.center,
-            style: BasalType.value.copyWith(color: c.text),
+        Text(
+          v ?? '–',
+          textAlign: TextAlign.center,
+          style: BasalType.value.copyWith(
+            color: v == null ? c.textMuted : c.text,
           ),
+        ),
         if (label != null)
           Text(
             label!,
@@ -168,11 +174,13 @@ class ScoreRingPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    // Inset by one extra pixel so the average tick (track width + 2) stays inside.
+    final inset = stroke / 2 + 1;
     final rect = Rect.fromLTWH(
-      stroke / 2,
-      stroke / 2,
-      size.width - stroke,
-      size.height - stroke,
+      inset,
+      inset,
+      size.width - inset * 2,
+      size.height - inset * 2,
     );
     final base = Paint()
       ..style = PaintingStyle.stroke
@@ -189,12 +197,13 @@ class ScoreRingPainter extends CustomPainter {
       final centre = rect.center;
       final r = rect.width / 2;
       final dir = Offset(math.cos(a), math.sin(a));
+      // 3px wide, spanning the track plus 1px each side, so it reads on track and fill.
       canvas.drawLine(
-        centre + dir * (r - stroke / 2),
-        centre + dir * (r + stroke / 2),
+        centre + dir * (r - stroke / 2 - 1),
+        centre + dir * (r + stroke / 2 + 1),
         Paint()
           ..color = tick
-          ..strokeWidth = 2,
+          ..strokeWidth = 3,
       );
     }
   }

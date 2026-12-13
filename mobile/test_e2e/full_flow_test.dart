@@ -176,7 +176,10 @@ void main() {
     );
 
     expect(find.text('8,412'), findsWidgets);
-    expect(find.text('58 bpm'), findsOne);
+    expect(
+      find.bySemanticsLabel(RegExp(r'^Resting heart rate, 58 bpm, ')),
+      findsOne,
+    );
     expect(
       find.bySemanticsLabel(RegExp(r'^HRV, 72 ms, above your usual')),
       findsOne,

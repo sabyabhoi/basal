@@ -90,21 +90,24 @@ class Hypnogram extends StatelessWidget {
               ],
             ),
             const SizedBox(height: Space.s8),
+            // Bed time aligned to the plot start, wake time to the plot end.
             Row(
               children: [
                 const SizedBox(width: 64),
                 Icon(Ph.moon, size: 16, color: c.textMuted),
                 const SizedBox(width: Space.s4),
-                Flexible(
+                Expanded(
                   child: Text(
                     formatTime(session.start.wall, use24h: use24h),
+                    maxLines: 1,
                     style: caption,
                   ),
                 ),
-                const Spacer(),
-                Flexible(
+                Expanded(
                   child: Text(
                     formatTime(session.end.wall, use24h: use24h),
+                    maxLines: 1,
+                    textAlign: TextAlign.end,
                     style: caption,
                   ),
                 ),
@@ -229,42 +232,48 @@ class StageTile extends StatelessWidget {
       label: semantics,
       onTap: onTap,
       excludeSemantics: true,
-      child: Material(
-        color: selected ? c.sunken : c.surface,
-        borderRadius: Radii.surfaceRadius,
-        child: InkWell(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
           borderRadius: Radii.surfaceRadius,
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(Space.s16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  stage.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: BasalType.label.copyWith(color: c.textMuted),
-                ),
-                const SizedBox(height: Space.s4),
-                Text(
-                  formatDuration(minutes),
-                  style: BasalType.value.copyWith(color: c.text),
-                ),
-                Text(
-                  '$percent%',
-                  style: BasalType.caption.copyWith(color: color),
-                ),
-                const SizedBox(height: Space.s8),
-                RangeBar(
-                  color: color,
-                  value: minutes.toDouble(),
-                  low: t?.low,
-                  high: t?.high,
-                  outOfRange: verdict.outOfRange,
-                  semanticLabel: semantics,
-                ),
-              ],
+          boxShadow: selected ? const [] : c.surfaceShadow,
+        ),
+        child: Material(
+          color: selected ? c.sunken : c.surface,
+          borderRadius: Radii.surfaceRadius,
+          child: InkWell(
+            borderRadius: Radii.surfaceRadius,
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.all(Space.s16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    stage.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: BasalType.label.copyWith(color: c.textMuted),
+                  ),
+                  const SizedBox(height: Space.s4),
+                  Text(
+                    formatDuration(minutes),
+                    style: BasalType.value.copyWith(color: c.text),
+                  ),
+                  Text(
+                    '$percent%',
+                    style: BasalType.caption.copyWith(color: color),
+                  ),
+                  const SizedBox(height: Space.s8),
+                  RangeBar(
+                    color: color,
+                    value: minutes.toDouble(),
+                    low: t?.low,
+                    high: t?.high,
+                    outOfRange: verdict.outOfRange,
+                    semanticLabel: semantics,
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -273,36 +282,74 @@ class StageTile extends StatelessWidget {
   }
 }
 
-/// A single stacked bar of the night's stages (Today, Last night).
+/// A 6px rounded bar of the night's stage proportions (Today, Last night). Its meaning is in
+/// the row's semantics label ([describe]).
 class StageBar extends StatelessWidget {
   const StageBar({super.key, required this.summary});
 
   final SleepSummary summary;
 
+  static const height = 6.0;
+
+  /// "Stages: Awake 18m, REM 1h 55m, Light 3h 29m, Deep 1h 36m".
+  static String describe(SleepSummary s) =>
+      'Stages: ${[for (final st in s.rows) '${st.label} ${formatDuration(s.minutesIn(st))}'].join(', ')}';
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final parts = [
-      for (final s in summary.rows)
-        if (summary.minutesIn(s) > 0) (s, summary.minutesIn(s)),
-    ];
-    return ExcludeSemantics(
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(Radii.bar),
-        child: SizedBox(
-          height: 8,
-          child: Row(
-            children: [
-              for (final (s, m) in parts)
-                Expanded(
-                  flex: m,
-                  child: ColoredBox(color: stageColor(c, s)),
-                ),
-              if (parts.isEmpty) Expanded(child: ColoredBox(color: c.sunken)),
+    return Semantics(
+      label: describe(summary),
+      child: SizedBox(
+        height: height,
+        width: double.infinity,
+        child: CustomPaint(
+          painter: StageBarPainter(
+            parts: [
+              for (final s in summary.rows)
+                if (summary.minutesIn(s) > 0)
+                  (stageColor(c, s), summary.minutesIn(s)),
             ],
+            empty: c.sunken,
           ),
         ),
       ),
     );
   }
+}
+
+class StageBarPainter extends CustomPainter {
+  StageBarPainter({required this.parts, required this.empty});
+
+  final List<(Color, int)> parts;
+  final Color empty;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    canvas.clipRRect(
+      RRect.fromRectAndRadius(rect, Radius.circular(size.height / 2)),
+    );
+    final total = parts.fold(0, (sum, p) => sum + p.$2);
+    if (total == 0) {
+      canvas.drawRect(rect, Paint()..color = empty);
+      return;
+    }
+    var x = 0.0;
+    for (final (color, minutes) in parts) {
+      final w = size.width * minutes / total;
+      canvas.drawRect(
+        Rect.fromLTWH(x, 0, w, size.height),
+        Paint()..color = color,
+      );
+      x += w;
+    }
+  }
+
+  @override
+  bool shouldRepaint(StageBarPainter old) =>
+      old.parts.length != parts.length ||
+      old.empty != empty ||
+      [for (var i = 0; i < parts.length; i++) parts[i] != old.parts[i]]
+          .any((changed) => changed);
 }
