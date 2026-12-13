@@ -124,6 +124,9 @@ class FakeServer {
   /// Per-metric value for a series day; null leaves a gap. Defaults to a gentle wave.
   double? Function(String metric, DateTime day)? seriesValue;
 
+  /// Per-metric baseline band `(low, high)` for a series day. Defaults to ±5% of a constant.
+  (double, double)? Function(String metric, DateTime day)? seriesBand;
+
   int count(String line) => log.where((l) => l == line).length;
 
   /// Query parameters of every request to [path].
@@ -313,11 +316,12 @@ class FakeServer {
         sum += v;
         n++;
       }
+      final band = seriesBand?.call(metric, d);
       points.add({
         'date': formatDate(d),
         'value': v,
-        'typical_low': base * 0.95,
-        'typical_high': base * 1.05,
+        'typical_low': band?.$1 ?? base * 0.95,
+        'typical_high': band?.$2 ?? base * 1.05,
       });
     }
     return {
