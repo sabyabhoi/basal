@@ -46,7 +46,7 @@ const MAX_SERIES_DAYS: i64 = 366;
 const STAGE_ORDER: [&str; 4] = ["awake", "rem", "light", "deep"];
 const CLASSIC_ORDER: [&str; 3] = ["awake", "restless", "asleep"];
 
-/// How far back a single-day read loads: the observed range needs 89 days, and the recovery
+/// How far back a single-day read loads: observed ranges need 89 days, and the recovery
 /// average needs 30 days of recovery scores that each need their own 30-day baseline.
 const LOOKBACK_DAYS: u64 = 90;
 const SERIES_LOOKBACK_DAYS: u64 = 61;
@@ -316,26 +316,37 @@ impl Data {
         score
     }
 
-    fn vital(&self, metric: &'static str, unit: &'static str, d: NaiveDate) -> Value {
+    /// Value, typical range, verdict, observed range and baseline-window size for one day.
+    fn reading(&self, metric: &str, d: NaiveDate) -> serde_json::Map<String, Value> {
         let value = self.value(metric, d);
-        let typical = self.typical(metric, d);
-        json!({
-            "metric": metric,
-            "value": value,
-            "unit": unit,
-            "verdict": scores::verdict(value, typical.as_ref()),
-            "typical": typical,
-            "observed": self.observed(metric, d),
-        })
+        let prior = self.prior(metric, d);
+        let typical = scores::typical(&prior, scores::floor(metric));
+        let mut m = serde_json::Map::new();
+        m.insert(
+            "verdict".into(),
+            json!(scores::verdict(value, typical.as_ref())),
+        );
+        m.insert("typical".into(), json!(typical));
+        m.insert("observed".into(), json!(self.observed(metric, d)));
+        m.insert("baseline_days".into(), json!(prior.len()));
+        m.insert("value".into(), json!(value));
+        m
+    }
+
+    fn vital(&self, metric: &'static str, unit: &'static str, d: NaiveDate) -> Value {
+        let mut m = self.reading(metric, d);
+        m.insert("metric".into(), json!(metric));
+        m.insert("unit".into(), json!(unit));
+        Value::Object(m)
     }
 
     fn steps_summary(&self, d: NaiveDate, goal: i64) -> serde_json::Map<String, Value> {
         let round = |m: &str| self.value(m, d).map(|v| v.round() as i64);
-        let mut m = serde_json::Map::new();
+        let mut m = self.reading("steps", d);
+        m.remove("value");
         m.insert("count".into(), json!(round("steps")));
         m.insert("goal".into(), json!(goal));
         m.insert("distance_m".into(), json!(round("distance")));
-        m.insert("typical".into(), json!(self.typical("steps", d)));
         m
     }
 }
@@ -422,13 +433,7 @@ pub async fn steps(
     Query(q): Query<HashMap<String, String>>,
 ) -> Result<Json<Value>, AppError> {
     let d = date_param(&q, "date")?;
-    let data = load(
-        &state,
-        user.id,
-        days_before(d, scores::BASELINE_WINDOW_DAYS),
-        d,
-    )
-    .await?;
+    let data = load(&state, user.id, days_before(d, LOOKBACK_DAYS), d).await?;
     let goal = settings::step_goal(&state, user.id).await?;
     let day = d.to_string();
     let hours: Vec<(u32, i64)> = db::with_conn(&state.db, move |c| {
@@ -584,7 +589,7 @@ mod tests {
             .iter()
             .map(|(m, u)| {
                 json!({ "metric": m, "value": null, "unit": u, "typical": null,
-                        "observed": null, "verdict": "no_data" })
+                        "observed": null, "verdict": "no_data", "baseline_days": 0 })
             })
             .collect();
         assert_eq!(
@@ -594,7 +599,8 @@ mod tests {
                 "sleep_score": null_score("no_sleep", "No sleep recorded for this night."),
                 "recovery_score": null_score("no_hrv", "No HRV reading for this morning yet."),
                 "last_sleep": null,
-                "steps": { "count": null, "goal": 8000, "distance_m": null, "typical": null },
+                "steps": { "count": null, "goal": 8000, "distance_m": null, "typical": null,
+                           "observed": null, "verdict": "no_data", "baseline_days": 0 },
                 "vitals": vitals,
                 "last_sync_at": null,
             })
@@ -617,7 +623,8 @@ mod tests {
         assert_eq!(
             steps,
             json!({ "date": "2026-12-14", "count": null, "goal": 8000, "distance_m": null,
-                    "typical": null, "hourly": vec![Value::Null; 24] })
+                    "typical": null, "observed": null, "verdict": "no_data",
+                    "baseline_days": 0, "hourly": vec![Value::Null; 24] })
         );
         let hr = app
             .get_auth("/api/heart-rate?date=2026-12-14", &b)
@@ -694,6 +701,12 @@ mod tests {
         assert_eq!(t["steps"]["count"], 8412);
         assert_eq!(t["steps"]["distance_m"], 6200);
         assert_eq!(t["steps"]["typical"]["average"], 8000.0);
+        assert_eq!(t["steps"]["baseline_days"], 30);
+        assert_eq!(t["steps"]["verdict"], "within", "8412 vs 8000 ± 816");
+        assert_eq!(
+            t["steps"]["observed"],
+            json!({ "min": 7000.0, "max": 9000.0 })
+        );
 
         let v = t["vitals"].as_array().unwrap();
         assert_eq!(v.len(), 5);
@@ -703,6 +716,7 @@ mod tests {
         assert_eq!(get("hrv")["typical"]["average"], 60.0);
         assert_eq!(get("hrv")["typical"]["low"], 58.0);
         assert_eq!(get("hrv")["typical"]["days"], 30);
+        assert_eq!(get("hrv")["baseline_days"], 30);
         assert_eq!(get("hrv")["observed"], json!({ "min": 58.0, "max": 72.0 }));
         assert_eq!(get("resting_hr")["verdict"], "below");
         assert_eq!(get("spo2")["verdict"], "within");
@@ -763,6 +777,19 @@ mod tests {
             "Basal needs 7 days of HRV and resting heart rate to score recovery. 3 of 7 so far."
         );
         assert_eq!(t["vitals"][1]["verdict"], "no_baseline");
+        assert_eq!(t["vitals"][1]["baseline_days"], 3);
+        assert_eq!(t["vitals"][1]["typical"], json!(null));
+        assert_eq!(t["steps"]["baseline_days"], 3);
+        assert_eq!(t["steps"]["verdict"], "no_baseline");
+        assert_eq!(
+            t["steps"]["observed"],
+            json!({ "min": 7000.0, "max": 9000.0 })
+        );
+        let st = app
+            .get_auth(&format!("/api/steps?date={today}"), &a)
+            .await
+            .json();
+        assert_eq!(st["baseline_days"], 3);
         assert_eq!(t["sleep_score"]["average"], json!(null));
     }
 

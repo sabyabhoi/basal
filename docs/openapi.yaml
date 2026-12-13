@@ -516,7 +516,7 @@ components:
 
     VitalReading:
       type: object
-      required: [metric, value, unit, typical, observed, verdict]
+      required: [metric, value, unit, typical, observed, verdict, baseline_days]
       properties:
         metric: { $ref: "#/components/schemas/VitalMetric" }
         value: { type: [number, "null"] }
@@ -526,6 +526,11 @@ components:
         observed:
           oneOf: [{ $ref: "#/components/schemas/ObservedRange" }, { type: "null" }]
         verdict: { $ref: "#/components/schemas/Verdict" }
+        baseline_days:
+          type: integer
+          minimum: 0
+          maximum: 30
+          description: Values available in the 30-day baseline window. Below 7, the app shows "Learning your usual · {n} of 7 days".
 
     ScoreComponent:
       type: object
@@ -622,13 +627,17 @@ components:
 
     StepsSummary:
       type: object
-      required: [count, goal, distance_m, typical]
+      required: [count, goal, distance_m, typical, observed, verdict, baseline_days]
       properties:
         count: { type: [integer, "null"] }
         goal: { type: integer }
         distance_m: { type: [integer, "null"] }
         typical:
           oneOf: [{ $ref: "#/components/schemas/TypicalRange" }, { type: "null" }]
+        observed:
+          oneOf: [{ $ref: "#/components/schemas/ObservedRange" }, { type: "null" }]
+        verdict: { $ref: "#/components/schemas/Verdict" }
+        baseline_days: { type: integer, minimum: 0, maximum: 30 }
 
     StepsDay:
       allOf:

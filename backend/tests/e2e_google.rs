@@ -207,6 +207,11 @@ async fn connect_sync_and_read_against_fake_google() {
     };
     assert_eq!(vital("hrv")["value"], 72.0);
     assert_eq!(vital("hrv")["verdict"], "above");
+    assert_eq!(vital("hrv")["baseline_days"], 30);
+    assert_eq!(
+        vital("hrv")["observed"],
+        json!({ "min": 58.0, "max": 72.0 })
+    );
     assert_eq!(vital("resting_hr")["value"], 58.0);
     assert_eq!(vital("resting_hr")["verdict"], "below");
     assert_eq!(vital("spo2")["value"], 96.0);
@@ -214,6 +219,12 @@ async fn connect_sync_and_read_against_fake_google() {
     assert!((vital("skin_temp")["value"].as_f64().unwrap() - 0.2).abs() < 1e-9);
     assert_eq!(t["steps"]["count"], 8412);
     assert_eq!(t["steps"]["distance_m"], 6200);
+    assert_eq!(t["steps"]["verdict"], "within");
+    assert_eq!(t["steps"]["baseline_days"], 30);
+    assert_eq!(
+        t["steps"]["observed"],
+        json!({ "min": 7000.0, "max": 9000.0 })
+    );
     assert_eq!(t["last_sleep"]["asleep_min"], 432);
     assert!(
         t["recovery_score"]["value"].is_i64(),
@@ -245,6 +256,8 @@ async fn connect_sync_and_read_against_fake_google() {
 
     let st = s.get(&format!("/api/steps?date={today}")).await;
     assert_eq!(st["count"], 8412);
+    assert_eq!(st["verdict"], "within");
+    assert_eq!(st["baseline_days"], 30);
     let hourly = st["hourly"].as_array().unwrap();
     assert_eq!(hourly[7], 612);
     assert_eq!(hourly.iter().filter_map(Value::as_i64).sum::<i64>(), 8412);
