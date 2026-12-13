@@ -103,15 +103,29 @@ pub async fn test_app() -> TestApp {
 
 /// Like `test_app`, with a chance to change the config first (e.g. `cookie_secure`).
 pub async fn test_app_with(tweak: impl FnOnce(&mut Config)) -> TestApp {
-    build(tweak, None).await
+    build(tweak, None, fast_tuning()).await
 }
 
 /// App with Google configured and the API replaced by `stub`.
 pub async fn test_app_google(stub: StubHealthApi) -> TestApp {
-    build(|c| c.google = Some(google_config()), Some(Arc::new(stub))).await
+    test_app_google_tuned(stub, fast_tuning()).await
 }
 
-async fn build(tweak: impl FnOnce(&mut Config), stub: Option<Arc<StubHealthApi>>) -> TestApp {
+/// Like `test_app_google`, with explicit pacing and backoff.
+pub async fn test_app_google_tuned(stub: StubHealthApi, tuning: Tuning) -> TestApp {
+    build(
+        |c| c.google = Some(google_config()),
+        Some(Arc::new(stub)),
+        tuning,
+    )
+    .await
+}
+
+async fn build(
+    tweak: impl FnOnce(&mut Config),
+    stub: Option<Arc<StubHealthApi>>,
+    tuning: Tuning,
+) -> TestApp {
     let tmp = tempfile::tempdir().unwrap();
     let mut config = Config {
         addr: "127.0.0.1:0".parse().unwrap(),
@@ -124,12 +138,7 @@ async fn build(tweak: impl FnOnce(&mut Config), stub: Option<Arc<StubHealthApi>>
     let db = db::open(&config.database_path).await.unwrap();
     let clock = ManualClock::new();
     let google = match (&config.google, &stub) {
-        (Some(g), Some(stub)) => Some(Engine::new(
-            db.clone(),
-            g.clone(),
-            stub.clone(),
-            fast_tuning(),
-        )),
+        (Some(g), Some(stub)) => Some(Engine::new(db.clone(), g.clone(), stub.clone(), tuning)),
         _ => None,
     };
     let state = AppState {
@@ -243,8 +252,8 @@ impl TestApp {
             .unwrap()
     }
 
-    /// Links `token`'s user through connect + callback and waits for the backfill to end.
-    pub async fn connect(&self, token: &str) {
+    /// Starts the OAuth flow and runs the callback; returns the callback's `Location`.
+    pub async fn callback_location(&self, token: &str, extra: &str) -> String {
         let res = self
             .bearer("POST", "/api/google/connect", token, None)
             .await;
@@ -252,12 +261,41 @@ impl TestApp {
         let url = reqwest::Url::parse(res.json()["authorize_url"].as_str().unwrap()).unwrap();
         let state = url.query_pairs().find(|(k, _)| k == "state").unwrap().1;
         let res = self
-            .get(&format!("/api/google/callback?state={state}&code=c0de"))
+            .get(&format!("/api/google/callback?state={state}{extra}"))
             .await;
-        assert_eq!(
-            res.headers[header::LOCATION],
-            "basal://oauth?status=connected"
-        );
+        assert_eq!(res.status, StatusCode::FOUND, "{}", res.body);
+        res.headers[header::LOCATION].to_str().unwrap().to_string()
+    }
+
+    /// The ticket from a `basal://oauth?status=pending&ticket=...` location.
+    pub fn ticket(location: &str) -> String {
+        location
+            .strip_prefix("basal://oauth?status=pending&ticket=")
+            .unwrap_or_else(|| panic!("not a pending redirect: {location}"))
+            .to_string()
+    }
+
+    pub async fn complete(&self, token: &str, ticket: &str) -> TestResponse {
+        self.bearer(
+            "POST",
+            "/api/google/complete",
+            token,
+            Some(serde_json::json!({ "ticket": ticket })),
+        )
+        .await
+    }
+
+    /// Connect, callback and complete, without waiting for the backfill.
+    pub async fn link(&self, token: &str) {
+        let loc = self.callback_location(token, "&code=c0de").await;
+        let res = self.complete(token, &Self::ticket(&loc)).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert_eq!(res.json()["status"], "connected");
+    }
+
+    /// Links `token`'s user through the full flow and waits for the backfill to end.
+    pub async fn connect(&self, token: &str) {
+        self.link(token).await;
         self.wait_idle(self.user_id(token).await).await;
     }
 

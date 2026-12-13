@@ -40,14 +40,14 @@ TOKEN_ENCRYPTION_KEY=...   # output of: openssl rand -base64 32
 ```
 
 - Set all four or none. With some but not all set, the server refuses to start. With none, the app shows "not configured" and nothing syncs.
-- `TOKEN_ENCRYPTION_KEY` must be base64 of exactly 32 random bytes. Generate it with `openssl rand -base64 32`. It encrypts the Google tokens in the database. Keep a copy with your backups. If it is lost or changed, every user must reconnect.
+- `TOKEN_ENCRYPTION_KEY` must be base64 of exactly 32 random bytes. Generate it with `openssl rand -base64 32`. It encrypts the Google tokens in the database. Keep a copy somewhere safe, separate from database backups: a backup holding both the database and the key gives away every user's Google refresh token. If the key is lost or changed, every user must reconnect.
 - `PUBLIC_URL` must be `https://`. Plain `http://` is allowed only for `127.0.0.1` and `localhost` (local testing).
 
 ## 5. Before each user connects
 
 Each user must first **sign in to the Google Health app** on their phone (the app that replaced the Fitbit app) with the same Google account they will connect. Otherwise Google reports that the account has no Google Health profile, and Basal shows "account not linked".
 
-Then, in the Basal app, they tap **Connect your Fitbit**, approve all three permissions on Google's page, and return to the app. The first sync imports the last 90 days.
+Then, in the Basal app, they tap **Connect your Fitbit**, approve all three permissions on Google's page, and return to the app, which finishes the link. The first sync imports the last 90 days. A consent link only works for the Basal account that opened it, so do not share it.
 
 ## Limits of an unverified app
 

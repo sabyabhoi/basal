@@ -22,7 +22,19 @@ const SYNCED_TABLES: [&str; 5] = [
     "sleep_sessions",
 ];
 
+/// The link a sync run belongs to. Run-side writes only land while the user's
+/// `google_generation` still equals `generation` (no relink or disconnect since the run began).
+#[derive(Clone, Copy, Debug)]
+pub struct Link {
+    pub user: i64,
+    pub generation: i64,
+}
+
+/// SQL guard for run-side UPDATEs: `?1` is the user id, `?2` the generation.
+const SAME_LINK: &str = "(SELECT google_generation FROM users WHERE id = ?1) = ?2";
+
 pub struct ConnectionRow {
+    pub generation: i64,
     pub health_user_id: Option<String>,
     pub refresh_token_enc: Vec<u8>,
     pub access_token_enc: Vec<u8>,
@@ -49,13 +61,14 @@ fn scopes_from_text(text: &str) -> Vec<Scope> {
 
 pub fn load_connection(c: &Connection, user: i64) -> rusqlite::Result<Option<ConnectionRow>> {
     c.query_row(
-        "SELECT health_user_id, refresh_token_enc, access_token_enc, access_expires_at,
-                refresh_expires_at, granted_scopes, status, connected_at, last_sync_at,
-                last_sync_error, backfill_complete, utc_offset_s
-         FROM google_connections WHERE user_id = ?1",
+        "SELECT g.health_user_id, g.refresh_token_enc, g.access_token_enc, g.access_expires_at,
+                g.refresh_expires_at, g.granted_scopes, g.status, g.connected_at, g.last_sync_at,
+                g.last_sync_error, g.backfill_complete, g.utc_offset_s, u.google_generation
+         FROM google_connections g JOIN users u ON u.id = g.user_id WHERE g.user_id = ?1",
         [user],
         |r| {
             Ok(ConnectionRow {
+                generation: r.get(12)?,
                 health_user_id: r.get(0)?,
                 refresh_token_enc: r.get(1)?,
                 access_token_enc: r.get(2)?,
@@ -86,29 +99,35 @@ pub struct NewConnection {
     pub now: i64,
 }
 
-/// Inserts or replaces the link. Linking a different Google Health user than before deletes
-/// the old user's synced rows, so two people's data never mix. Sync state starts over.
+/// Inserts or replaces the link and bumps the link generation, which stops any run of the
+/// previous link from writing. Linking a different Google Health user than the last one ever
+/// linked (kept on `users` across disconnects) deletes the old synced rows, so two people's
+/// data never mix. Sync state starts over.
 pub fn save_connection(c: &mut Connection, user: i64, n: &NewConnection) -> rusqlite::Result<()> {
     let tx = c.transaction()?;
-    let previous: Option<Option<String>> = tx
-        .query_row(
-            "SELECT health_user_id FROM google_connections WHERE user_id = ?1",
-            [user],
-            |r| r.get(0),
-        )
-        .optional()?;
-    if let (Some(Some(old)), Some(new)) = (&previous, &n.health_user_id)
+    let last: Option<String> = tx.query_row(
+        "SELECT last_health_user_id FROM users WHERE id = ?1",
+        [user],
+        |r| r.get(0),
+    )?;
+    if let (Some(old), Some(new)) = (&last, &n.health_user_id)
         && old != new
     {
         delete_synced_data(&tx, user)?;
     }
+    tx.execute(
+        "UPDATE users SET google_generation = google_generation + 1,
+             last_health_user_id = COALESCE(?2, last_health_user_id)
+         WHERE id = ?1",
+        params![user, n.health_user_id],
+    )?;
     tx.execute(
         "INSERT INTO google_connections (user_id, health_user_id, refresh_token_enc,
              access_token_enc, access_expires_at, refresh_expires_at, granted_scopes, status,
              connected_at, last_sync_at, last_sync_error, backfill_complete)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL, NULL, 0)
          ON CONFLICT (user_id) DO UPDATE SET
-             health_user_id = excluded.health_user_id,
+             health_user_id = COALESCE(excluded.health_user_id, google_connections.health_user_id),
              refresh_token_enc = excluded.refresh_token_enc,
              access_token_enc = excluded.access_token_enc,
              access_expires_at = excluded.access_expires_at,
@@ -133,9 +152,14 @@ pub fn save_connection(c: &mut Connection, user: i64, n: &NewConnection) -> rusq
     tx.commit()
 }
 
+/// Removes the link and bumps the generation, so a running sync stops writing.
 pub fn delete_connection(c: &mut Connection, user: i64, delete_data: bool) -> rusqlite::Result<()> {
     let tx = c.transaction()?;
     tx.execute("DELETE FROM google_connections WHERE user_id = ?1", [user])?;
+    tx.execute(
+        "UPDATE users SET google_generation = google_generation + 1 WHERE id = ?1",
+        [user],
+    )?;
     if delete_data {
         delete_synced_data(&tx, user)?;
     }
@@ -151,59 +175,69 @@ fn delete_synced_data(c: &Connection, user: i64) -> rusqlite::Result<()> {
 
 pub fn save_tokens(
     c: &Connection,
-    user: i64,
+    link: Link,
     access_enc: &[u8],
     access_expires_at: i64,
     refresh: Option<(&[u8], Option<i64>)>,
 ) -> rusqlite::Result<()> {
     c.execute(
-        "UPDATE google_connections SET access_token_enc = ?2, access_expires_at = ?3
-         WHERE user_id = ?1",
-        params![user, access_enc, access_expires_at],
+        &format!(
+            "UPDATE google_connections SET access_token_enc = ?3, access_expires_at = ?4
+             WHERE user_id = ?1 AND {SAME_LINK}"
+        ),
+        params![link.user, link.generation, access_enc, access_expires_at],
     )?;
     if let Some((enc, expires)) = refresh {
         c.execute(
-            "UPDATE google_connections SET refresh_token_enc = ?2, refresh_expires_at = ?3
-             WHERE user_id = ?1",
-            params![user, enc, expires],
+            &format!(
+                "UPDATE google_connections SET refresh_token_enc = ?3, refresh_expires_at = ?4
+                 WHERE user_id = ?1 AND {SAME_LINK}"
+            ),
+            params![link.user, link.generation, enc, expires],
         )?;
     }
     Ok(())
 }
 
-pub fn set_status(c: &Connection, user: i64, status: &str) -> rusqlite::Result<()> {
+pub fn set_status(c: &Connection, link: Link, status: &str) -> rusqlite::Result<()> {
     c.execute(
-        "UPDATE google_connections SET status = ?2 WHERE user_id = ?1",
-        params![user, status],
+        &format!("UPDATE google_connections SET status = ?3 WHERE user_id = ?1 AND {SAME_LINK}"),
+        params![link.user, link.generation, status],
     )?;
     Ok(())
 }
 
-pub fn set_granted(c: &Connection, user: i64, granted: &[Scope]) -> rusqlite::Result<()> {
+pub fn set_granted(c: &Connection, link: Link, granted: &[Scope]) -> rusqlite::Result<()> {
     c.execute(
-        "UPDATE google_connections SET granted_scopes = ?2 WHERE user_id = ?1",
-        params![user, scopes_to_text(granted)],
+        &format!(
+            "UPDATE google_connections SET granted_scopes = ?3 WHERE user_id = ?1 AND {SAME_LINK}"
+        ),
+        params![link.user, link.generation, scopes_to_text(granted)],
     )?;
     Ok(())
 }
 
 pub fn finish_run(
     c: &Connection,
-    user: i64,
+    link: Link,
     outcome: Result<(i64, bool), &str>,
     utc_offset_s: i32,
 ) -> rusqlite::Result<()> {
     match outcome {
         Ok((now, backfill_done)) => c.execute(
-            "UPDATE google_connections SET last_sync_at = ?2, last_sync_error = NULL,
-                 backfill_complete = backfill_complete OR ?3, utc_offset_s = ?4
-             WHERE user_id = ?1",
-            params![user, now, backfill_done, utc_offset_s],
+            &format!(
+                "UPDATE google_connections SET last_sync_at = ?3, last_sync_error = NULL,
+                     backfill_complete = backfill_complete OR ?4, utc_offset_s = ?5
+                 WHERE user_id = ?1 AND {SAME_LINK}"
+            ),
+            params![link.user, link.generation, now, backfill_done, utc_offset_s],
         )?,
         Err(error) => c.execute(
-            "UPDATE google_connections SET last_sync_error = ?2, utc_offset_s = ?3
-             WHERE user_id = ?1",
-            params![user, error, utc_offset_s],
+            &format!(
+                "UPDATE google_connections SET last_sync_error = ?3, utc_offset_s = ?4
+                 WHERE user_id = ?1 AND {SAME_LINK}"
+            ),
+            params![link.user, link.generation, error, utc_offset_s],
         )?,
     };
     Ok(())
@@ -216,22 +250,26 @@ pub fn connected_users(c: &Connection) -> rusqlite::Result<Vec<i64>> {
     stmt.query_map([CONNECTED], |r| r.get(0))?.collect()
 }
 
-fn still_connected(c: &Connection, user: i64) -> rusqlite::Result<bool> {
+fn still_current(c: &Connection, link: Link) -> rusqlite::Result<bool> {
     c.query_row(
-        "SELECT EXISTS (SELECT 1 FROM google_connections WHERE user_id = ?1 AND status = ?2)",
-        params![user, CONNECTED],
+        &format!(
+            "SELECT EXISTS (SELECT 1 FROM google_connections
+                 WHERE user_id = ?1 AND status = ?3 AND {SAME_LINK})"
+        ),
+        params![link.user, link.generation, CONNECTED],
         |r| r.get(0),
     )
 }
 
-/// Runs `f` in a transaction if the user is still connected. `Ok(false)`: disconnected, nothing written.
+/// Runs `f` in a transaction if the run's link is still the current, connected one.
+/// `Ok(false)`: disconnected or relinked, nothing written.
 fn write(
     c: &mut Connection,
-    user: i64,
+    link: Link,
     f: impl FnOnce(&rusqlite::Transaction) -> rusqlite::Result<()>,
 ) -> rusqlite::Result<bool> {
     let tx = c.transaction()?;
-    if !still_connected(&tx, user)? {
+    if !still_current(&tx, link)? {
         return Ok(false);
     }
     f(&tx)?;
@@ -241,11 +279,12 @@ fn write(
 
 pub fn upsert_daily(
     c: &mut Connection,
-    user: i64,
+    link: Link,
     metric: &str,
     values: &[DailyValue],
 ) -> rusqlite::Result<bool> {
-    write(c, user, |tx| {
+    let user = link.user;
+    write(c, link, |tx| {
         let mut stmt = tx.prepare(
             "INSERT INTO daily_metrics (user_id, metric, date, value) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT (user_id, metric, date) DO UPDATE SET value = excluded.value",
@@ -260,12 +299,13 @@ pub fn upsert_daily(
 /// Replaces hourly steps for dates in `[from, to)`.
 pub fn replace_hourly(
     c: &mut Connection,
-    user: i64,
+    link: Link,
     from: NaiveDate,
     to: NaiveDate,
     hours: &BTreeMap<(NaiveDate, u32), i64>,
 ) -> rusqlite::Result<bool> {
-    write(c, user, |tx| {
+    let user = link.user;
+    write(c, link, |tx| {
         tx.execute(
             "DELETE FROM hourly_steps WHERE user_id = ?1 AND date >= ?2 AND date < ?3",
             params![user, from.to_string(), to.to_string()],
@@ -286,13 +326,14 @@ pub fn replace_hourly(
 /// with `utc_offset_s`, the latest offset seen in other data (rollups carry none).
 pub fn replace_heart_rate(
     c: &mut Connection,
-    user: i64,
+    link: Link,
     start: i64,
     end: i64,
     buckets: &[HrBucket],
     utc_offset_s: i32,
 ) -> rusqlite::Result<bool> {
-    write(c, user, |tx| {
+    let user = link.user;
+    write(c, link, |tx| {
         tx.execute(
             "DELETE FROM heart_rate_5min WHERE user_id = ?1 AND start_utc >= ?2 AND start_utc < ?3",
             params![user, start, end],
@@ -321,11 +362,12 @@ pub fn replace_heart_rate(
 /// that Google no longer returns are deleted, so edits and deletions at Google are mirrored.
 pub fn replace_sleep(
     c: &mut Connection,
-    user: i64,
+    link: Link,
     from: NaiveDate,
     records: &[SleepRecord],
 ) -> rusqlite::Result<bool> {
-    write(c, user, |tx| {
+    let user = link.user;
+    write(c, link, |tx| {
         let ids: Vec<&str> = records.iter().map(|r| r.id.as_str()).collect();
         let stale: Vec<String> = {
             let mut stmt =

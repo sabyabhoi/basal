@@ -1,11 +1,12 @@
 //! End to end: the real server and the REAL Google client against the fake Google in
 //! `tests/support/fake_google.rs`, over real HTTP. Expected values come from the seed table
-//! at the top of that file.
+//! at the top of that file. The fake runs at UTC+05:30 and answers one 401 and one 429, so
+//! the civil-date handling, the refresh path and the retry path all go over the wire.
 
 #[path = "support/fake_google.rs"]
 mod fake_google;
 
-use std::{net::SocketAddr, time::Duration};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use backend::{app::build_app, config::Config, db, state::AppState, users};
 use chrono::{Days, Utc};
@@ -22,7 +23,10 @@ const TABLES: [&str; 5] = [
     "sleep_segments",
 ];
 
+const OFFSET: i32 = 19_800;
+
 struct Server {
+    fake: Arc<fake_google::Fake>,
     base: String,
     http: Client,
     token: String,
@@ -78,7 +82,14 @@ impl Server {
 }
 
 async fn start() -> Server {
-    let fake = fake_google::spawn("127.0.0.1:0".parse().unwrap()).await;
+    let (fake, fake_state) = fake_google::spawn(
+        "127.0.0.1:0".parse().unwrap(),
+        fake_google::Options {
+            utc_offset_s: OFFSET,
+            faults: true,
+        },
+    )
+    .await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let tmp = tempfile::tempdir().unwrap();
@@ -127,6 +138,7 @@ async fn start() -> Server {
         .unwrap()
         .to_string();
     Server {
+        fake: fake_state,
         base,
         http,
         token,
@@ -157,14 +169,31 @@ async fn connect_sync_and_read_against_fake_google() {
     assert_eq!(status, StatusCode::OK);
     let authorize = body["authorize_url"].as_str().unwrap().to_string();
     let app_redirect = follow_to_app(&s.http, authorize).await;
-    assert_eq!(app_redirect, "basal://oauth?status=connected");
+    let ticket = app_redirect
+        .strip_prefix("basal://oauth?status=pending&ticket=")
+        .unwrap_or_else(|| panic!("{app_redirect}"));
+    let res = s
+        .http
+        .post(format!("{}/api/google/complete", s.base))
+        .bearer_auth(&s.token)
+        .json(&json!({ "ticket": ticket }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.json::<Value>().await.unwrap()["status"], "connected");
 
     let c = s.wait_for_sync().await;
     assert_eq!(c["status"], "connected");
     assert_eq!(c["backfill_complete"], true);
     assert_eq!(c["last_sync_error"], Value::Null);
     assert_eq!(c["missing_scopes"], json!([]));
+    use fake_google::Fake;
+    assert_eq!(Fake::count(&s.fake.unauthorized_served), 1);
+    assert_eq!(Fake::count(&s.fake.refresh_grants), 1, "401 -> one refresh");
+    assert_eq!(Fake::count(&s.fake.rate_limited_served), 1, "429 retried");
 
+    // The fake's "today" is the UTC date, as a civil date at +05:30.
     let today = Utc::now().date_naive();
     let t = s.get(&format!("/api/today?date={today}")).await;
     let vital = |m: &str| {
@@ -201,9 +230,10 @@ async fn connect_sync_and_read_against_fake_google() {
     assert_eq!(session["kind"], "stages");
     assert_eq!(
         session["start"],
-        format!("{}T23:30:00+00:00", today - Days::new(1))
+        format!("{}T23:30:00+05:30", today - Days::new(1))
     );
-    assert_eq!(session["end"], format!("{today}T07:00:00+00:00"));
+    assert_eq!(session["end"], format!("{today}T07:00:00+05:30"));
+    assert_eq!(session["date"], today.to_string());
     assert_eq!(
         session["stages"],
         json!([
@@ -221,7 +251,13 @@ async fn connect_sync_and_read_against_fake_google() {
 
     let hr = s.get(&format!("/api/heart-rate?date={today}")).await;
     assert_eq!(hr["resting_hr"], 58.0);
-    assert!(!hr["buckets"].as_array().unwrap().is_empty());
+    let buckets = hr["buckets"].as_array().unwrap();
+    assert_eq!(
+        buckets.len(),
+        12,
+        "civil midnight to 00:55 at +05:30, already past in UTC"
+    );
+    assert_eq!(buckets[0]["start"], format!("{today}T00:00:00+05:30"));
 
     let from = today - Days::new(13);
     let series = s

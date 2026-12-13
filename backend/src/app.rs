@@ -1,5 +1,7 @@
 use axum::{
-    Json, Router, middleware,
+    Json, Router,
+    http::Request,
+    middleware,
     routing::{any, delete, get, post},
 };
 use serde::Serialize;
@@ -32,6 +34,7 @@ fn api_routes() -> Router<AppState> {
         .route("/api/connection", get(connection::get_connection))
         .route("/api/google/connect", post(connection::connect))
         .route("/api/google/callback", get(connection::callback))
+        .route("/api/google/complete", post(connection::complete))
         .route("/api/google/connection", delete(connection::disconnect))
         .route("/api/sync", post(connection::sync_now))
         .route("/api/settings", get(settings::get).put(settings::put))
@@ -55,7 +58,10 @@ pub fn build_app(state: AppState) -> Router {
     api_routes()
         .fallback(api_not_found)
         .layer(CompressionLayer::new())
-        .layer(TraceLayer::new_for_http())
+        // Path only: query strings can hold the OAuth `code` and `state`.
+        .layer(TraceLayer::new_for_http().make_span_with(|req: &Request<_>| {
+            tracing::debug_span!("request", method = %req.method(), path = req.uri().path())
+        }))
         .with_state(state)
 }
 

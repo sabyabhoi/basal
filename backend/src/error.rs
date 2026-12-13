@@ -26,6 +26,14 @@ pub enum AppError {
     UnsupportedMediaType,
     #[error("too many attempts, try again later")]
     TooManyRequests { retry_after_secs: u64 },
+    /// `POST /api/google/complete` with a ticket that is unknown, used, expired or another
+    /// user's. 404 with `reason: invalid_state`.
+    #[error("unknown or expired ticket")]
+    InvalidTicket,
+    /// Linking Google failed after the ticket was accepted. 400 with `reason` set to
+    /// `account_not_linked`, `missing_scopes` or `exchange_failed`.
+    #[error("{}", link_failure_message(.0))]
+    LinkFailed(&'static str),
     /// The server has no Google OAuth client configured.
     #[error("google health is not configured")]
     GoogleNotConfigured,
@@ -36,9 +44,25 @@ pub enum AppError {
     Internal(String),
 }
 
+fn link_failure_message(reason: &str) -> &'static str {
+    match reason {
+        "account_not_linked" => "this google account has no google health profile",
+        "missing_scopes" => "no google health permission was granted",
+        _ => "google rejected the authorization",
+    }
+}
+
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let (status, message) = match &self {
+            Self::InvalidTicket => {
+                let body = json!({ "error": self.to_string(), "reason": "invalid_state" });
+                return (StatusCode::NOT_FOUND, Json(body)).into_response();
+            }
+            Self::LinkFailed(reason) => {
+                let body = json!({ "error": self.to_string(), "reason": reason });
+                return (StatusCode::BAD_REQUEST, Json(body)).into_response();
+            }
             Self::NotFound => (StatusCode::NOT_FOUND, self.to_string()),
             Self::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg.clone()),
             Self::Unauthorized | Self::InvalidCredentials => {
@@ -118,6 +142,20 @@ mod tests {
             assert_eq!(got_status.as_u16(), status);
             assert_eq!(body, json!({ "error": message }));
         }
+    }
+
+    #[tokio::test]
+    async fn link_errors_carry_a_reason() {
+        let (status, body) = render(AppError::InvalidTicket).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(
+            body,
+            json!({ "error": "unknown or expired ticket", "reason": "invalid_state" })
+        );
+        let (status, body) = render(AppError::LinkFailed("missing_scopes")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["reason"], "missing_scopes");
+        assert!(body["error"].is_string());
     }
 
     #[tokio::test]

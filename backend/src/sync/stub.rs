@@ -1,10 +1,14 @@
 //! Canned `HealthApi` for tests. Data is held per call kind; errors can be queued per kind
-//! and are returned (one per call) before any data. Every call is counted.
+//! and are returned (one per call) before any data. Every call is counted and timestamped,
+//! and the next call of a kind can be held open with `block` to stage races.
 
 use std::{
     collections::{HashMap, VecDeque},
-    sync::{Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
+    time::Instant,
 };
+
+use tokio::sync::Notify;
 
 use async_trait::async_trait;
 use chrono::NaiveDate;
@@ -29,8 +33,22 @@ pub struct StubHealthApi {
     pub data: Mutex<StubData>,
     /// Scope string returned by `exchange_code`.
     pub scope: Mutex<String>,
+    /// `sleep` answers every page with another `nextPageToken`.
+    pub endless_sleep_pages: Mutex<bool>,
+    /// `healthUserId` returned by `identity`.
+    pub health_user_id: Mutex<String>,
     errors: Mutex<HashMap<&'static str, VecDeque<GoogleError>>>,
     calls: Mutex<HashMap<&'static str, usize>>,
+    times: Mutex<Vec<Instant>>,
+    gates: Mutex<HashMap<&'static str, Gate>>,
+}
+
+/// Holds one call open: the stub signals `entered` when the call arrives, then waits for
+/// `release` before answering.
+#[derive(Clone, Default)]
+pub struct Gate {
+    pub entered: Arc<Notify>,
+    pub release: Arc<Notify>,
 }
 
 impl Default for StubHealthApi {
@@ -38,8 +56,12 @@ impl Default for StubHealthApi {
         Self {
             data: Mutex::default(),
             scope: Mutex::new(ALL_SCOPES.into()),
+            endless_sleep_pages: Mutex::new(false),
+            health_user_id: Mutex::new("111".into()),
             errors: Mutex::default(),
             calls: Mutex::default(),
+            times: Mutex::default(),
+            gates: Mutex::default(),
         }
     }
 }
@@ -55,8 +77,26 @@ impl StubHealthApi {
         lock(&self.calls).get(kind).copied().unwrap_or(0)
     }
 
-    fn enter(&self, kind: &'static str) -> Result<(), GoogleError> {
+    /// Holds the next call of `kind` open until `gate.release` is notified.
+    pub fn block(&self, kind: &'static str) -> Gate {
+        let gate = Gate::default();
+        lock(&self.gates).insert(kind, gate.clone());
+        gate
+    }
+
+    /// When each call (of any kind) arrived, in order.
+    pub fn call_times(&self) -> Vec<Instant> {
+        lock(&self.times).clone()
+    }
+
+    async fn enter(&self, kind: &'static str) -> Result<(), GoogleError> {
+        lock(&self.times).push(Instant::now());
         *lock(&self.calls).entry(kind).or_default() += 1;
+        let gate = lock(&self.gates).remove(kind);
+        if let Some(g) = gate {
+            g.entered.notify_one();
+            g.release.notified().await;
+        }
         match lock(&self.errors)
             .get_mut(kind)
             .and_then(VecDeque::pop_front)
@@ -104,25 +144,25 @@ fn grant(scope: String) -> TokenGrant {
 #[async_trait]
 impl HealthApi for StubHealthApi {
     async fn exchange_code(&self, _code: &str) -> Result<TokenGrant, GoogleError> {
-        self.enter("exchange")?;
+        self.enter("exchange").await?;
         Ok(grant(lock(&self.scope).clone()))
     }
 
     async fn refresh(&self, _refresh_token: &str) -> Result<TokenGrant, GoogleError> {
-        self.enter("refresh")?;
+        self.enter("refresh").await?;
         let mut g = grant(lock(&self.scope).clone());
         g.refresh_token = None;
         Ok(g)
     }
 
     async fn revoke(&self, _token: &str) -> Result<(), GoogleError> {
-        self.enter("revoke")
+        self.enter("revoke").await
     }
 
     async fn identity(&self, _access: &str) -> Result<Identity, GoogleError> {
-        self.enter("identity")?;
+        self.enter("identity").await?;
         Ok(Identity {
-            health_user_id: "111".into(),
+            health_user_id: lock(&self.health_user_id).clone(),
         })
     }
 
@@ -133,7 +173,7 @@ impl HealthApi for StubHealthApi {
         from: NaiveDate,
         page: Option<&str>,
     ) -> Result<Page<DailyValue>, GoogleError> {
-        self.enter("daily")?;
+        self.enter("daily").await?;
         let items = lock(&self.data)
             .daily
             .get(t.metric())
@@ -150,7 +190,7 @@ impl HealthApi for StubHealthApi {
         to: NaiveDate,
         _page: Option<&str>,
     ) -> Result<Page<DailyValue>, GoogleError> {
-        self.enter("rollup")?;
+        self.enter("rollup").await?;
         let items = lock(&self.data)
             .rollup
             .get(t.metric())
@@ -171,7 +211,7 @@ impl HealthApi for StubHealthApi {
         to: NaiveDate,
         _page: Option<&str>,
     ) -> Result<Page<StepInterval>, GoogleError> {
-        self.enter("steps")?;
+        self.enter("steps").await?;
         let items = lock(&self.data)
             .steps
             .iter()
@@ -188,7 +228,7 @@ impl HealthApi for StubHealthApi {
         end: i64,
         _page: Option<&str>,
     ) -> Result<Page<HrBucket>, GoogleError> {
-        self.enter("heart_rate")?;
+        self.enter("heart_rate").await?;
         let items = lock(&self.data)
             .heart_rate
             .iter()
@@ -204,7 +244,13 @@ impl HealthApi for StubHealthApi {
         from: NaiveDate,
         page: Option<&str>,
     ) -> Result<Page<SleepRecord>, GoogleError> {
-        self.enter("sleep")?;
+        self.enter("sleep").await?;
+        if *lock(&self.endless_sleep_pages) {
+            return Ok(Page {
+                items: vec![],
+                next_page_token: Some("again".into()),
+            });
+        }
         let items = lock(&self.data)
             .sleep
             .iter()

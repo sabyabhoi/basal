@@ -53,7 +53,7 @@ Inputs come from the main sleep:
 - The 480-minute target is 8 hours. It is fixed in v1. A per-user sleep target is a v2 setting.
 - Efficiency maps 75% to 0 and 95% to 1.
 - Restoration targets 40% deep plus REM. Typical adult nights are about 15–20% deep and 20–25% REM.
-- A classic sleep (no stages) or a stage sleep with `asleep = 0` drops restoration, and the remaining weights are used as listed.
+- A classic sleep (no stages), a stage sleep with `asleep = 0`, and a stage sleep whose stages are not ready (Google's `processed = false`, or no stage segments) drop restoration, and the classic weights are used. Otherwise a sleep scored in the morning, before Google finishes computing stages, would read about 25 points low and jump later in the day.
 
 Labels: **Good** (80 or more), **Fair** (60–79), **Low** (under 60).
 

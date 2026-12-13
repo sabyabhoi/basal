@@ -1,5 +1,10 @@
-//! Linking Google Health: OAuth connect/callback, disconnect, connection status, sync now.
-//! Flow and rules: `docs/architecture.md` §Google OAuth flow.
+//! Linking Google Health: OAuth connect, callback, complete, disconnect, connection status,
+//! sync now. Flow and rules: `docs/architecture.md` §Google OAuth flow.
+//!
+//! The public callback never links anything: it parks the code behind a single-use ticket
+//! for the user who started the flow, and only that user's authenticated app can redeem it
+//! (`complete`). A consent URL forwarded to someone else therefore cannot link their Google
+//! account to the sender's Basal account.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -9,13 +14,14 @@ use axum::{
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{
     auth::AuthUser,
     civil, crypto, db,
     error::AppError,
+    json::ApiJson,
     session::{self, TokenHash, unix_now},
     state::AppState,
     sync::{
@@ -26,6 +32,7 @@ use crate::{
 };
 
 const STATE_TTL_SECS: i64 = 10 * 60;
+const TICKET_TTL_SECS: i64 = 10 * 60;
 const APP_REDIRECT: &str = "basal://oauth";
 
 #[derive(Serialize)]
@@ -48,8 +55,12 @@ pub async fn get_connection(
     user: AuthUser,
     State(state): State<AppState>,
 ) -> Result<Json<ConnectionView>, AppError> {
-    let row = db::with_conn(&state.db, move |c| store::load_connection(c, user.id)).await?;
-    let syncing = state.google.as_ref().is_some_and(|e| e.is_syncing(user.id));
+    Ok(Json(connection_view(&state, user.id).await?))
+}
+
+async fn connection_view(state: &AppState, user: i64) -> Result<ConnectionView, AppError> {
+    let row = db::with_conn(&state.db, move |c| store::load_connection(c, user)).await?;
+    let syncing = state.google.as_ref().is_some_and(|e| e.is_syncing(user));
     let view = match (&state.google, row) {
         (None, row) => ConnectionView {
             status: "not_configured",
@@ -90,7 +101,7 @@ pub async fn get_connection(
             refresh_token_expires_at: r.refresh_expires_at.map(civil::rfc3339_utc),
         },
     };
-    Ok(Json(view))
+    Ok(view)
 }
 
 pub async fn connect(
@@ -131,14 +142,19 @@ fn consume_state(
     Ok(row.filter(|(_, exp)| *exp > now).map(|(u, _)| u))
 }
 
+/// Expired OAuth states and tickets. Run by the hourly purge task.
 pub fn purge_expired_states(c: &rusqlite::Connection, now: i64) -> rusqlite::Result<usize> {
-    c.execute("DELETE FROM oauth_states WHERE expires_at <= ?1", [now])
+    Ok(
+        c.execute("DELETE FROM oauth_states WHERE expires_at <= ?1", [now])?
+            + c.execute("DELETE FROM oauth_tickets WHERE expires_at <= ?1", [now])?,
+    )
 }
 
 /// 302 to the app with a tiny HTML body for browsers that cannot follow `basal://`.
-fn back_to_app(result: Result<(), &'static str>) -> Response {
+/// `Ok(ticket)` gives `status=pending&ticket=...`; the ticket is base64url, safe in a URL.
+fn back_to_app(result: Result<&str, &'static str>) -> Response {
     let location = match result {
-        Ok(()) => format!("{APP_REDIRECT}?status=connected"),
+        Ok(ticket) => format!("{APP_REDIRECT}?status=pending&ticket={ticket}"),
         Err(reason) => format!("{APP_REDIRECT}?status=error&reason={reason}"),
     };
     let body = format!(
@@ -159,6 +175,8 @@ fn back_to_app(result: Result<(), &'static str>) -> Response {
     res
 }
 
+/// Public OAuth redirect target. Consumes the state and parks the code behind a ticket that
+/// only the state's user can redeem with `POST /api/google/complete`. Nothing is exchanged here.
 pub async fn callback(
     State(state): State<AppState>,
     Query(q): Query<HashMap<String, String>>,
@@ -177,17 +195,80 @@ pub async fn callback(
     let Some(code) = q.get("code").filter(|c| !c.is_empty()) else {
         return Ok(back_to_app(Err("exchange_failed")));
     };
-    Ok(back_to_app(
-        finish_link(&state, &engine, user, code, now).await?,
-    ))
+    let ticket = session::generate_token()
+        .map_err(|e| AppError::Internal(format!("generating oauth ticket: {e}")))?;
+    let code_enc = crypto::encrypt(&engine.cfg.token_key, code.as_bytes())
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let scope = q.get("scope").cloned().unwrap_or_default();
+    let hash = ticket.hash;
+    db::with_conn(&state.db, move |c| {
+        c.execute(
+            "INSERT INTO oauth_tickets (ticket_hash, user_id, code_enc, scope, expires_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![&hash[..], user, code_enc, scope, now + TICKET_TTL_SECS],
+        )
+    })
+    .await?;
+    Ok(back_to_app(Ok(&ticket.value)))
 }
 
-/// Exchanges the code, checks the Google Health profile and stores the link.
+/// Deletes the caller's ticket (single use) and returns its code and scope if it was live.
+/// Another user's ticket is neither returned nor consumed.
+fn consume_ticket(
+    c: &rusqlite::Connection,
+    hash: &TokenHash,
+    user: i64,
+    now: i64,
+) -> rusqlite::Result<Option<(Vec<u8>, String)>> {
+    use rusqlite::OptionalExtension;
+    let row: Option<(Vec<u8>, String, i64)> = c
+        .query_row(
+            "DELETE FROM oauth_tickets WHERE ticket_hash = ?1 AND user_id = ?2
+             RETURNING code_enc, scope, expires_at",
+            rusqlite::params![&hash[..], user],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    Ok(row
+        .filter(|(_, _, exp)| *exp > now)
+        .map(|(code, scope, _)| (code, scope)))
+}
+
+#[derive(Deserialize)]
+pub struct CompleteRequest {
+    pub ticket: String,
+}
+
+/// Redeems the callback's ticket for the signed-in user: exchanges the code, checks the
+/// Google Health profile, stores the link and starts the backfill.
+pub async fn complete(
+    user: AuthUser,
+    State(state): State<AppState>,
+    ApiJson(req): ApiJson<CompleteRequest>,
+) -> Result<Json<ConnectionView>, AppError> {
+    let engine = engine(&state)?.clone();
+    let hash = session::hash_cookie_value(&req.ticket).ok_or(AppError::InvalidTicket)?;
+    let now = unix_now();
+    let (code_enc, scope) =
+        db::with_conn(&state.db, move |c| consume_ticket(c, &hash, user.id, now))
+            .await?
+            .ok_or(AppError::InvalidTicket)?;
+    let code = crypto::decrypt_string(&engine.cfg.token_key, &code_enc)
+        .map_err(|_| AppError::LinkFailed("exchange_failed"))?;
+    finish_link(&state, &engine, user.id, &code, &scope, now)
+        .await?
+        .map_err(AppError::LinkFailed)?;
+    Ok(Json(connection_view(&state, user.id).await?))
+}
+
+/// Exchanges the code, checks the Google Health profile and stores the link. `callback_scope`
+/// is the callback's `scope` parameter, used if the token response has none.
 async fn finish_link(
     state: &AppState,
     engine: &Arc<Engine>,
     user: i64,
     code: &str,
+    callback_scope: &str,
     now: i64,
 ) -> Result<Result<(), &'static str>, AppError> {
     let grant = match engine.api.exchange_code(code).await {
@@ -201,7 +282,12 @@ async fn finish_link(
         tracing::warn!(user, "google returned no refresh token");
         return Ok(Err("exchange_failed"));
     };
-    let granted = Scope::parse_granted(&grant.scope);
+    let scope = if grant.scope.is_empty() {
+        callback_scope
+    } else {
+        &grant.scope
+    };
+    let granted = Scope::parse_granted(scope);
     if granted.is_empty() {
         if let Err(e) = engine.api.revoke(&refresh).await {
             tracing::warn!(user, error = %e, "revoking an unusable grant failed");
@@ -306,12 +392,6 @@ mod tests {
         .unwrap()
     }
 
-    async fn user_id(app: &TestApp, token: &str) -> i64 {
-        app.get_auth("/api/auth/me", token).await.json()["id"]
-            .as_i64()
-            .unwrap()
-    }
-
     /// `POST /api/google/connect` and the `state` from its authorize URL.
     async fn start(app: &TestApp, token: &str) -> String {
         let res = app.bearer("POST", "/api/google/connect", token, None).await;
@@ -331,6 +411,11 @@ mod tests {
         (loc, res)
     }
 
+    /// A ticket for `token`'s user (connect + callback with a code).
+    async fn ticket(app: &TestApp, token: &str) -> String {
+        TestApp::ticket(&app.callback_location(token, "&code=c0de").await)
+    }
+
     async fn connection(app: &TestApp, token: &str) -> serde_json::Value {
         let res = app.get_auth("/api/connection", token).await;
         assert_eq!(res.status, StatusCode::OK);
@@ -342,6 +427,10 @@ mod tests {
         let today = civil::utc_today(unix_now());
         *stub.data.lock().unwrap() = stub::sample(today, 40);
         stub
+    }
+
+    fn invalid_ticket() -> serde_json::Value {
+        json!({ "error": "unknown or expired ticket", "reason": "invalid_state" })
     }
 
     #[tokio::test]
@@ -367,6 +456,8 @@ mod tests {
         );
         let res = app.get("/api/google/callback?state=x&code=y").await;
         assert_eq!(res.status, StatusCode::SERVICE_UNAVAILABLE);
+        let res = app.complete(&token, &"A".repeat(43)).await;
+        assert_eq!(res.status, StatusCode::SERVICE_UNAVAILABLE);
         let res = app.bearer("POST", "/api/sync", &token, None).await;
         assert_eq!(res.status, StatusCode::BAD_REQUEST);
         assert_eq!(res.json(), json!({ "error": "fitbit is not connected" }));
@@ -377,23 +468,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn connect_requires_auth() {
+    async fn connect_and_complete_require_auth() {
         let app = test_app_google(StubHealthApi::default()).await;
-        let res = app
-            .request(
-                axum::http::Request::post("/api/google/connect")
-                    .body(axum::body::Body::empty())
-                    .unwrap(),
-            )
-            .await;
-        assert_eq!(res.status, StatusCode::UNAUTHORIZED);
+        for (path, body) in [
+            ("/api/google/connect", "{}"),
+            ("/api/google/complete", r#"{"ticket":"x"}"#),
+        ] {
+            let res = app
+                .post_json(path, &serde_json::from_str(body).unwrap(), &[])
+                .await;
+            assert_eq!(res.status, StatusCode::UNAUTHORIZED, "{path}");
+        }
     }
 
     #[tokio::test]
     async fn connect_flow_success() {
         let app = test_app_google(sample_app_stub()).await;
         let token = app.token("a@example.com", PW).await;
-        let user = user_id(&app, &token).await;
+        let user = app.user_id(&token).await;
         assert_eq!(connection(&app, &token).await["status"], "disconnected");
 
         let state = start(&app, &token).await;
@@ -406,8 +498,10 @@ mod tests {
         .unwrap();
         assert_eq!(stored, session::hash_cookie_value(&state).unwrap().to_vec());
 
+        // The callback links nothing: it parks the code behind a ticket.
         let (loc, res) = callback(&app, &format!("state={state}&code=c0de&scope=x")).await;
-        assert_eq!(loc, "basal://oauth?status=connected");
+        let ticket = TestApp::ticket(&loc);
+        assert_eq!(ticket.len(), 43);
         assert!(
             res.headers[header::CONTENT_TYPE]
                 .to_str()
@@ -415,6 +509,24 @@ mod tests {
                 .starts_with("text/html")
         );
         assert!(res.body.contains("Return to the Basal app"));
+        assert_eq!(app.stub().calls("exchange"), 0);
+        assert_eq!(connection(&app, &token).await["status"], "disconnected");
+        let (hash, code_enc): (Vec<u8>, Vec<u8>) = db::with_conn(&app.state.db, |c| {
+            c.query_row("SELECT ticket_hash, code_enc FROM oauth_tickets", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+        })
+        .await
+        .unwrap();
+        assert_eq!(hash, session::hash_cookie_value(&ticket).unwrap().to_vec());
+        assert!(!code_enc.windows(4).any(|w| w == b"c0de"), "code encrypted");
+
+        let res = app.complete(&token, &ticket).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        let body = res.json();
+        assert_eq!(body["status"], "connected");
+        assert_eq!(body["backfill_complete"], false);
+        assert_eq!(app.stub().calls("exchange"), 1);
         app.wait_idle(user).await;
 
         let c = connection(&app, &token).await;
@@ -433,6 +545,15 @@ mod tests {
             count(
                 &app,
                 "SELECT COUNT(*) FROM oauth_states WHERE user_id = ?1",
+                user
+            )
+            .await,
+            0
+        );
+        assert_eq!(
+            count(
+                &app,
+                "SELECT COUNT(*) FROM oauth_tickets WHERE user_id = ?1",
                 user
             )
             .await,
@@ -466,10 +587,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_forwarded_consent_cannot_link_another_users_google() {
+        let app = test_app_google(StubHealthApi::default()).await;
+        let mallory = app.token("mallory@example.com", PW).await;
+        let alice = app.token("alice@example.com", PW).await;
+        // Mallory starts the flow; Alice consents and her app receives the ticket.
+        let t = ticket(&app, &mallory).await;
+        let res = app.complete(&alice, &t).await;
+        assert_eq!(res.status, StatusCode::NOT_FOUND);
+        assert_eq!(res.json(), invalid_ticket());
+        assert_eq!(app.stub().calls("exchange"), 0);
+        assert_eq!(connection(&app, &alice).await["status"], "disconnected");
+        assert_eq!(connection(&app, &mallory).await["status"], "disconnected");
+        // Not consumed: still Mallory's (her own Google consent would link her own account).
+        let res = app.complete(&mallory, &t).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    }
+
+    #[tokio::test]
+    async fn tickets_are_single_use_and_expire() {
+        let app = test_app_google(StubHealthApi::default()).await;
+        let token = app.token("a@example.com", PW).await;
+        let user = app.user_id(&token).await;
+
+        let t = ticket(&app, &token).await;
+        assert_eq!(app.complete(&token, &t).await.status, StatusCode::OK);
+        app.wait_idle(user).await;
+        let res = app.complete(&token, &t).await;
+        assert_eq!(res.status, StatusCode::NOT_FOUND, "reused");
+        assert_eq!(res.json(), invalid_ticket());
+
+        let t = ticket(&app, &token).await;
+        db::with_conn(&app.state.db, |c| {
+            c.execute("UPDATE oauth_tickets SET expires_at = 0", [])
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            app.complete(&token, &t).await.status,
+            StatusCode::NOT_FOUND,
+            "expired"
+        );
+
+        for bad in ["", "short", &"A".repeat(43)] {
+            let res = app.complete(&token, bad).await;
+            assert_eq!(res.status, StatusCode::NOT_FOUND, "{bad:?}");
+        }
+        let res = app
+            .bearer("POST", "/api/google/complete", &token, Some(json!({})))
+            .await;
+        assert_eq!(res.status, StatusCode::BAD_REQUEST);
+        assert_eq!(app.stub().calls("exchange"), 1);
+    }
+
+    #[tokio::test]
     async fn bad_states_are_rejected() {
         let app = test_app_google(StubHealthApi::default()).await;
         let token = app.token("a@example.com", PW).await;
-        let user = user_id(&app, &token).await;
 
         for q in [
             "code=x",
@@ -485,8 +659,8 @@ mod tests {
 
         // Reused.
         let state = start(&app, &token).await;
-        callback(&app, &format!("state={state}&code=x")).await;
-        app.wait_idle(user).await;
+        let (loc, _) = callback(&app, &format!("state={state}&code=x")).await;
+        assert!(loc.contains("status=pending"));
         let (loc, _) = callback(&app, &format!("state={state}&code=x")).await;
         assert_eq!(loc, "basal://oauth?status=error&reason=invalid_state");
 
@@ -499,53 +673,54 @@ mod tests {
         .unwrap();
         let (loc, _) = callback(&app, &format!("state={state}&code=x")).await;
         assert_eq!(loc, "basal://oauth?status=error&reason=invalid_state");
-        assert_eq!(
-            app.stub().calls("exchange"),
-            1,
-            "only the first callback exchanged"
-        );
     }
 
     #[tokio::test]
-    async fn expired_states_are_purged() {
+    async fn expired_states_and_tickets_are_purged() {
         let app = test_app_google(StubHealthApi::default()).await;
         let token = app.token("a@example.com", PW).await;
         start(&app, &token).await;
+        ticket(&app, &token).await;
         let n = db::with_conn(&app.state.db, |c| {
             purge_expired_states(c, unix_now() + STATE_TTL_SECS)
         })
         .await
         .unwrap();
-        assert_eq!(n, 1);
+        assert_eq!(n, 2, "one leftover state, one ticket");
     }
 
     #[tokio::test]
-    async fn callback_failures() {
+    async fn denied_or_codeless_callbacks() {
+        let app = test_app_google(StubHealthApi::default()).await;
+        let token = app.token("a@example.com", PW).await;
+        let loc = app.callback_location(&token, "&error=access_denied").await;
+        assert_eq!(loc, "basal://oauth?status=error&reason=denied");
+        let loc = app.callback_location(&token, "").await;
+        assert_eq!(loc, "basal://oauth?status=error&reason=exchange_failed");
+        assert_eq!(app.stub().calls("exchange"), 0);
+    }
+
+    #[tokio::test]
+    async fn complete_failures_carry_a_reason() {
         let stub = StubHealthApi::default();
         stub.fail("exchange", GoogleError::InvalidGrant);
         stub.fail("identity", GoogleError::AccountNotLinked);
         stub.fail("identity", GoogleError::Unavailable);
         let app = test_app_google(stub).await;
         let token = app.token("a@example.com", PW).await;
-        let reason = |loc: String| loc.rsplit_once("reason=").map(|(_, r)| r.to_string());
+        let fail = |res: crate::test_util::TestResponse| {
+            assert_eq!(res.status, StatusCode::BAD_REQUEST, "{}", res.body);
+            let body = res.json();
+            assert!(body["error"].is_string());
+            body["reason"].as_str().unwrap().to_string()
+        };
 
-        let state = start(&app, &token).await;
-        let (loc, _) = callback(&app, &format!("state={state}&error=access_denied")).await;
-        assert_eq!(reason(loc).as_deref(), Some("denied"));
-        assert_eq!(app.stub().calls("exchange"), 0);
-
-        let state = start(&app, &token).await;
-        let (loc, _) = callback(&app, &format!("state={state}")).await;
-        assert_eq!(reason(loc).as_deref(), Some("exchange_failed"), "no code");
-
-        let state = start(&app, &token).await;
-        let (loc, _) = callback(&app, &format!("state={state}&code=x")).await;
-        assert_eq!(reason(loc).as_deref(), Some("exchange_failed"));
+        let t = ticket(&app, &token).await;
+        assert_eq!(fail(app.complete(&token, &t).await), "exchange_failed");
         assert_eq!(connection(&app, &token).await["status"], "disconnected");
 
-        let state = start(&app, &token).await;
-        let (loc, _) = callback(&app, &format!("state={state}&code=x")).await;
-        assert_eq!(reason(loc).as_deref(), Some("account_not_linked"));
+        let t = ticket(&app, &token).await;
+        assert_eq!(fail(app.complete(&token, &t).await), "account_not_linked");
         assert_eq!(
             connection(&app, &token).await["status"],
             "account_not_linked"
@@ -553,12 +728,11 @@ mod tests {
         let res = app.bearer("POST", "/api/sync", &token, None).await;
         assert_eq!(res.status, StatusCode::BAD_REQUEST);
 
-        let state = start(&app, &token).await;
-        let (loc, _) = callback(&app, &format!("state={state}&code=x")).await;
+        let t = ticket(&app, &token).await;
         assert_eq!(
-            reason(loc).as_deref(),
-            Some("exchange_failed"),
-            "identity unavailable"
+            fail(app.complete(&token, &t).await),
+            "exchange_failed",
+            "identity down"
         );
     }
 
@@ -568,11 +742,12 @@ mod tests {
         *stub.scope.lock().unwrap() = "openid email".into();
         let app = test_app_google(stub).await;
         let token = app.token("a@example.com", PW).await;
-        let user = user_id(&app, &token).await;
+        let user = app.user_id(&token).await;
 
-        let state = start(&app, &token).await;
-        let (loc, _) = callback(&app, &format!("state={state}&code=x")).await;
-        assert_eq!(loc, "basal://oauth?status=error&reason=missing_scopes");
+        let t = ticket(&app, &token).await;
+        let res = app.complete(&token, &t).await;
+        assert_eq!(res.status, StatusCode::BAD_REQUEST);
+        assert_eq!(res.json()["reason"], "missing_scopes");
         assert_eq!(
             app.stub().calls("revoke"),
             1,
@@ -582,9 +757,9 @@ mod tests {
 
         // Only sleep granted: connected, the other two reported, their data types skipped.
         *app.stub().scope.lock().unwrap() = Scope::Sleep.url().into();
-        let state = start(&app, &token).await;
-        let (loc, _) = callback(&app, &format!("state={state}&code=x")).await;
-        assert_eq!(loc, "basal://oauth?status=connected");
+        let t = ticket(&app, &token).await;
+        let res = app.complete(&token, &t).await;
+        assert_eq!(res.status, StatusCode::OK);
         app.wait_idle(user).await;
         let c = connection(&app, &token).await;
         assert_eq!(c["status"], "connected");
@@ -594,10 +769,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn callback_scope_is_the_fallback() {
+        let stub = StubHealthApi::default();
+        *stub.scope.lock().unwrap() = String::new();
+        let app = test_app_google(stub).await;
+        let token = app.token("a@example.com", PW).await;
+        let scope = Scope::Sleep.url().replace(':', "%3A").replace('/', "%2F");
+        let loc = app
+            .callback_location(&token, &format!("&code=x&scope={scope}"))
+            .await;
+        let res = app.complete(&token, &TestApp::ticket(&loc)).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert_eq!(
+            res.json()["missing_scopes"],
+            json!(["activity", "health_metrics"])
+        );
+    }
+
+    #[tokio::test]
     async fn disconnect_keeps_or_deletes_data() {
         let app = test_app_google(sample_app_stub()).await;
         let token = app.token("a@example.com", PW).await;
-        let user = user_id(&app, &token).await;
+        let user = app.user_id(&token).await;
         let rows = |app: &TestApp| {
             let app_db = app.state.db.clone();
             async move {
@@ -659,10 +852,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn switching_google_accounts_after_disconnect_clears_the_old_data() {
+        let app = test_app_google(sample_app_stub()).await;
+        let token = app.token("a@example.com", PW).await;
+        let user = app.user_id(&token).await;
+        app.connect(&token).await;
+        assert!(app.rows("daily_metrics", user).await > 0);
+        app.bearer("DELETE", "/api/google/connection", &token, None)
+            .await;
+        assert!(
+            app.rows("daily_metrics", user).await > 0,
+            "kept on disconnect"
+        );
+
+        // Account B has no data at all.
+        *app.stub().health_user_id.lock().unwrap() = "222".into();
+        *app.stub().data.lock().unwrap() = stub::StubData::default();
+        app.connect(&token).await;
+        for t in [
+            "daily_metrics",
+            "hourly_steps",
+            "heart_rate_5min",
+            "sleep_sessions",
+        ] {
+            assert_eq!(app.rows(t, user).await, 0, "{t}");
+        }
+    }
+
+    #[tokio::test]
+    async fn relinking_the_same_google_account_keeps_data() {
+        let app = test_app_google(sample_app_stub()).await;
+        let token = app.token("a@example.com", PW).await;
+        let user = app.user_id(&token).await;
+        app.connect(&token).await;
+        app.bearer("DELETE", "/api/google/connection", &token, None)
+            .await;
+        *app.stub().data.lock().unwrap() = stub::StubData::default();
+        app.connect(&token).await;
+        assert!(app.rows("daily_metrics", user).await > 0);
+    }
+
+    #[tokio::test]
     async fn sync_endpoint_starts_or_reports_running() {
         let app = test_app_google(StubHealthApi::default()).await;
         let token = app.token("a@example.com", PW).await;
-        let user = user_id(&app, &token).await;
+        let user = app.user_id(&token).await;
         app.connect(&token).await;
 
         let res = app.bearer("POST", "/api/sync", &token, None).await;

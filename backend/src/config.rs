@@ -127,16 +127,26 @@ fn google(get: &impl Fn(&str) -> Option<String>) -> Result<Option<GoogleConfig>,
             value: "<redacted>".into(),
             reason: "expected base64 of exactly 32 bytes (openssl rand -base64 32)".into(),
         })?;
-    let or = |key: &str, default: &str| optional(get, key).unwrap_or_else(|| default.into());
+    let url = |key: &'static str, default: &str| -> Result<String, ConfigError> {
+        let value = optional(get, key).unwrap_or_else(|| default.into());
+        match reqwest::Url::parse(&value) {
+            Ok(u) if matches!(u.scheme(), "http" | "https") && u.has_host() => Ok(value),
+            _ => Err(ConfigError::Invalid {
+                key,
+                value,
+                reason: "expected an http(s) URL".into(),
+            }),
+        }
+    };
     Ok(Some(GoogleConfig {
         client_id: required(get, "GOOGLE_CLIENT_ID")?,
         client_secret: required(get, "GOOGLE_CLIENT_SECRET")?,
         public_url,
         token_key,
-        auth_url: or("GOOGLE_AUTH_URL", DEFAULT_GOOGLE_AUTH_URL),
-        token_url: or("GOOGLE_TOKEN_URL", DEFAULT_GOOGLE_TOKEN_URL),
-        revoke_url: or("GOOGLE_REVOKE_URL", DEFAULT_GOOGLE_REVOKE_URL),
-        api_base: or("GOOGLE_API_BASE", DEFAULT_GOOGLE_API_BASE)
+        auth_url: url("GOOGLE_AUTH_URL", DEFAULT_GOOGLE_AUTH_URL)?,
+        token_url: url("GOOGLE_TOKEN_URL", DEFAULT_GOOGLE_TOKEN_URL)?,
+        revoke_url: url("GOOGLE_REVOKE_URL", DEFAULT_GOOGLE_REVOKE_URL)?,
+        api_base: url("GOOGLE_API_BASE", DEFAULT_GOOGLE_API_BASE)?
             .trim_end_matches('/')
             .to_string(),
     }))
@@ -288,6 +298,23 @@ mod tests {
         assert_eq!(g.api_base, "http://127.0.0.1:3399/v4");
         assert_eq!(g.token_url, "http://127.0.0.1:3399/token");
         assert_eq!(g.revoke_url, DEFAULT_GOOGLE_REVOKE_URL);
+    }
+
+    #[test]
+    fn google_bad_override_urls_fail() {
+        for (key, value) in [
+            ("GOOGLE_AUTH_URL", "not a url"),
+            ("GOOGLE_TOKEN_URL", "ftp://x.example/token"),
+            ("GOOGLE_API_BASE", "/v4"),
+        ] {
+            let mut vars = google_vars("https://x.example", KEY);
+            vars.push((key, value));
+            let err = Config::from_lookup(lookup(&vars)).unwrap_err();
+            assert!(
+                matches!(err, ConfigError::Invalid { key: k, .. } if k == key),
+                "{key}: {err}"
+            );
+        }
     }
 
     #[test]

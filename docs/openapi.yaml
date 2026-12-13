@@ -133,7 +133,7 @@ paths:
       description: |
         Returns a Google consent URL bound to the caller by a single-use `state` (valid 10 minutes).
         The app opens it in the system browser (Custom Tabs / ASWebAuthenticationSession, never a WebView)
-        and listens for the `basal://oauth` callback. Calling it again issues a new state; old ones stay
+        and listens for the `basal://oauth` callback, then calls `POST /api/google/complete` with its ticket. Calling it again issues a new state; old ones stay
         valid until they expire.
       responses:
         "200":
@@ -156,17 +156,20 @@ paths:
       tags: [connection]
       summary: Google OAuth redirect target (browser only)
       description: |
-        Public: the user is identified by `state`. On success the server stores the encrypted refresh
-        token, records the Google Health user id, starts the initial backfill, then redirects to
-        `basal://oauth?status=connected`. On failure it redirects to
-        `basal://oauth?status=error&reason=<reason>`. If the redirect cannot be followed (desktop browser),
-        the 302 body is a short HTML page saying "Return to the Basal app".
+        Public: the user is identified by `state`. The callback links nothing. It consumes the state,
+        stores the code (encrypted) behind a single-use **ticket** for the user who started the flow
+        (valid 10 minutes; only its SHA-256 is stored) and redirects to
+        `basal://oauth?status=pending&ticket=<ticket>`. The app then redeems the ticket with
+        `POST /api/google/complete`, so a consent URL forwarded to another person cannot link their
+        Google account to the sender's Basal account. Errors before that redirect to
+        `basal://oauth?status=error&reason=<reason>`. If the redirect cannot be followed (desktop
+        browser), the 302 body is a short HTML page saying "Return to the Basal app".
       security: []
       parameters:
         - { name: state, in: query, required: true, schema: { type: string } }
         - { name: code, in: query, schema: { type: string } }
         - { name: error, in: query, schema: { type: string }, description: Set by Google, e.g. `access_denied` }
-        - { name: scope, in: query, schema: { type: string }, description: Space-separated granted scopes }
+        - { name: scope, in: query, schema: { type: string }, description: Space-separated granted scopes (fallback if the token response has none) }
       responses:
         "302":
           description: Redirect to the app
@@ -175,14 +178,55 @@ paths:
               schema:
                 type: string
                 examples:
-                  - basal://oauth?status=connected
-                  - basal://oauth?status=error&reason=account_not_linked
+                  - basal://oauth?status=pending&ticket=8eE9YexU3uKRWNPUjEum9wSksibiGooqDyCelnJbvbQ
+                  - basal://oauth?status=error&reason=denied
           x-error-reasons:
             denied: The user declined consent.
             invalid_state: Unknown, used or expired state. Start again.
-            missing_scopes: None of the three read scopes was granted.
-            account_not_linked: The Google account has no Google Health profile (sign in to the Google Health app first).
-            exchange_failed: Google rejected the code exchange or was unreachable.
+            exchange_failed: Google sent neither a code nor an error.
+        "503": { $ref: "#/components/responses/GoogleNotConfigured" }
+
+  /api/google/complete:
+    post:
+      tags: [connection]
+      summary: Finish linking with the callback's ticket
+      description: |
+        Called by the app after `basal://oauth?status=pending&ticket=...`. The ticket must belong to the
+        caller; it is single use and expires 10 minutes after the callback. The server exchanges the code,
+        checks the Google Health profile (`users/me/identity`), stores the encrypted tokens, starts the
+        initial backfill and returns the connection. A ticket issued to another user is rejected (404) and
+        left untouched.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ticket]
+              properties:
+                ticket: { type: string }
+      responses:
+        "200":
+          description: Linked; `syncing` is usually true while the backfill runs
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Connection" }
+        "400":
+          description: |
+            Linking failed. `reason` is `account_not_linked` (the status is recorded as `account_not_linked`),
+            `missing_scopes` (none of the three read scopes granted) or `exchange_failed` (Google rejected the
+            code or was unreachable). A body without `ticket` is also 400, without `reason`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: this google account has no google health profile, reason: account_not_linked }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: Unknown, used, expired or another user's ticket (`reason` is `invalid_state`). Start again.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: unknown or expired ticket, reason: invalid_state }
         "503": { $ref: "#/components/responses/GoogleNotConfigured" }
 
   /api/google/connection:
@@ -385,6 +429,9 @@ components:
       required: [error]
       properties:
         error: { type: string }
+        reason:
+          type: string
+          description: Machine-readable cause, where an endpoint documents one (e.g. `POST /api/google/complete`).
 
     LoginRequest:
       type: object
@@ -416,7 +463,8 @@ components:
           enum: [not_configured, disconnected, connected, needs_reauth, account_not_linked]
           description: |
             `not_configured`: server has no Google client. `disconnected`: never linked or unlinked.
-            `needs_reauth`: refresh failed (`invalid_grant`, e.g. the 7-day Testing-mode expiry) or a scope was revoked.
+            `needs_reauth`: refresh failed (`invalid_grant`, e.g. the 7-day Testing-mode expiry). A revoked scope
+            keeps `connected` and shows up in `missing_scopes`.
             `account_not_linked`: Google reports no Google Health profile for this account.
         connected_at: { type: [string, "null"], format: date-time }
         last_sync_at: { type: [string, "null"], format: date-time, description: End of the last successful sync }

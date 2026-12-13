@@ -117,7 +117,8 @@ impl MainSleep {
             .map(|(_, m)| m)
             .sum();
         SleepInput {
-            stages: self.row.stages,
+            // Stages still processing (or never computed) score like a classic sleep.
+            stages: self.row.stages && self.row.processed && !self.segments.is_empty(),
             asleep: self.row.asleep_min,
             in_bed: self.row.in_bed_min,
             restorative,
@@ -707,6 +708,38 @@ mod tests {
         assert_eq!(get("spo2")["verdict"], "within");
         assert!((get("skin_temp")["value"].as_f64().unwrap() - 0.2).abs() < 1e-9);
         assert_eq!(get("breathing_rate")["unit"], "br/min");
+    }
+
+    #[tokio::test]
+    async fn stage_sleep_still_processing_scores_like_classic() {
+        let stub = StubHealthApi::default();
+        let today = civil::utc_today(unix_now());
+        let mut data = stub::sample(today, 10);
+        for s in data
+            .sleep
+            .iter_mut()
+            .filter(|s| s.date == today && s.is_main)
+        {
+            s.processed = false;
+            s.segments.clear();
+        }
+        *stub.data.lock().unwrap() = data;
+        let app = test_app_google(stub).await;
+        let a = app.token("a@example.com", PW).await;
+        app.connect(&a).await;
+        let s = app
+            .get_auth(&format!("/api/sleep?date={today}"), &a)
+            .await
+            .json();
+        // 0.7 * 0.9 + 0.3 * 1.0, not 0.5 * 0.9 + 0.2 * 1.0 + 0.3 * 0 (= 65).
+        assert_eq!(s["score"]["value"], 93);
+        assert_eq!(
+            s["score"]["headline"],
+            "7h 12m asleep, 96% of your time in bed."
+        );
+        assert_eq!(s["score"]["components"].as_array().unwrap().len(), 2);
+        assert_eq!(s["session"]["processed"], false);
+        assert_eq!(s["session"]["kind"], "stages");
     }
 
     #[tokio::test]

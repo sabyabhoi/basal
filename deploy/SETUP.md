@@ -94,8 +94,10 @@ some but not all set, the service refuses to start):
   slash). The redirect URI registered at Google must be
   `https://basal.example.com/api/google/callback`.
 - `TOKEN_ENCRYPTION_KEY`: `openssl rand -base64 32`. It encrypts the
-  stored Google tokens. Keep it with your backups: without it, every user
-  must reconnect. Changing it has the same effect.
+  stored Google tokens. Keep a copy somewhere safe but apart from the
+  database backups: a backup holding both gives away every Google refresh
+  token. Without the key, every user must reconnect; changing it has the
+  same effect.
 
 `SYNC_INTERVAL_SECS` (default 1800, minimum 300) sets how often the
 server polls Google. Restart after editing: `sudo systemctl restart basal`.

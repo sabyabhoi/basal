@@ -1,4 +1,4 @@
-//! Request logs must not contain session tokens or passwords.
+//! Request logs must not contain session tokens, passwords, or OAuth codes, states and tickets.
 //!
 //! `TraceLayer::new_for_http()` must stay free of `include_headers(true)`: that would put the
 //! `Cookie` and `Set-Cookie` headers, i.e. live session tokens, into the logs.
@@ -33,15 +33,25 @@ impl std::io::Write for Capture {
 const PASSWORD: &str = "correct horse battery";
 
 #[tokio::test]
-async fn request_logs_never_contain_cookies_or_passwords() {
+async fn request_logs_never_contain_secrets() {
     let tmp = tempfile::tempdir().unwrap();
-    let vars = [("DATABASE_PATH", tmp.path().join("t.db"))];
-    let config = Config::from_lookup(|key| {
-        vars.iter()
-            .find(|(k, _)| *k == key)
-            .map(|(_, v)| v.to_str().unwrap().to_string())
-    })
-    .unwrap();
+    let vars: Vec<(&str, String)> = vec![
+        (
+            "DATABASE_PATH",
+            tmp.path().join("t.db").to_str().unwrap().into(),
+        ),
+        // Google configured (never called: the state and ticket below are unknown).
+        ("GOOGLE_CLIENT_ID", "cid".into()),
+        ("GOOGLE_CLIENT_SECRET", "csecret".into()),
+        ("PUBLIC_URL", "https://basal.test".into()),
+        (
+            "TOKEN_ENCRYPTION_KEY",
+            "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".into(),
+        ),
+    ];
+    let config =
+        Config::from_lookup(|key| vars.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone()))
+            .unwrap();
     let pool = db::open(&config.database_path).await.unwrap();
     users::create(&pool, "me@example.com", PASSWORD)
         .await
@@ -88,7 +98,32 @@ async fn request_logs_never_contain_cookies_or_passwords() {
         .unwrap();
     assert_eq!(me.status(), 200);
 
+    let callback = app
+        .clone()
+        .oneshot(
+            Request::get("/api/google/callback?state=SECRETSTATE&code=SECRETCODE&scope=x")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(callback.status(), 302);
+    let complete = app
+        .clone()
+        .oneshot(
+            Request::post("/api/google/complete")
+                .header(header::COOKIE, &cookie)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"ticket":"SECRETTICKET"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(complete.status(), 404);
+
     let logs = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+    assert!(logs.contains("/api/google/callback"), "{logs}");
+    assert!(!logs.contains("SECRET"), "{logs}");
     // Without this the assertions below would pass on an empty capture.
     assert!(logs.contains("finished processing request"), "{logs}");
     assert!(logs.contains("/api/auth/login"), "{logs}");
