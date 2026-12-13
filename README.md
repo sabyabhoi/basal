@@ -5,6 +5,14 @@ An open-source companion app for Fitbit and Pixel Watch data, for iOS and Androi
 - **v1:** vitals (resting heart rate, HRV, SpO2, breathing rate, skin temperature), steps, sleep stages, and two transparent scores, Sleep and Recovery.
 - **v2 (later):** calories, workouts, friends and more.
 
+<p>
+  <img src="docs/screenshots/light-today.png" width="250" alt="Today: Sleep, Recovery and Steps rings with the recovery sentence">
+  <img src="docs/screenshots/dark-sleep.png" width="250" alt="Sleep: score, hypnogram and stage tiles in dark mode">
+  <img src="docs/screenshots/light-recovery.png" width="250" alt="Recovery detail with the score's components">
+</p>
+
+Every screen in both themes is in [docs/screenshots](docs/screenshots). Regenerate them with `make screenshots`, which renders through `flutter test` with no emulator.
+
 ## Why
 
 Google Health (formerly the Fitbit app) collects good data but makes it hard to read. Bevel reads it well but is iOS-only. Basal is open source, so you can use the hosted server or run your own.
@@ -37,6 +45,7 @@ make dev-be     # backend on 127.0.0.1:3310
 make test       # cargo test + flutter test
 make check      # fmt, clippy -D warnings, dart format, flutter analyze
 make e2e        # real backend + fake Google + the real Flutter app, end to end
+make screenshots  # render every screen in both themes to docs/screenshots
 ```
 
 The app is run on a real device: `cd mobile && flutter run --dart-define=DEFAULT_SERVER_URL=https://your-host`.

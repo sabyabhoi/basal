@@ -893,6 +893,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn syncing_is_visible_before_202_and_in_the_complete_response() {
+        let stub = StubHealthApi::default();
+        let gate = stub.block("sleep");
+        let app = test_app_google(stub).await;
+        let token = app.token("a@example.com", PW).await;
+        let user = app.user_id(&token).await;
+
+        // complete starts the backfill before it answers.
+        let t = ticket(&app, &token).await;
+        let res = app.complete(&token, &t).await;
+        assert_eq!(res.json()["syncing"], true);
+        assert_eq!(connection(&app, &token).await["syncing"], true);
+        gate.release.notify_one();
+        app.wait_idle(user).await;
+        assert_eq!(connection(&app, &token).await["syncing"], false);
+
+        // POST /api/sync claims the run before it answers 202.
+        let gate = app.stub().block("sleep");
+        let res = app.bearer("POST", "/api/sync", &token, None).await;
+        assert_eq!(res.status, StatusCode::ACCEPTED);
+        assert_eq!(connection(&app, &token).await["syncing"], true);
+        gate.entered.notified().await;
+        assert_eq!(connection(&app, &token).await["syncing"], true);
+        gate.release.notify_one();
+        app.wait_idle(user).await;
+        assert_eq!(connection(&app, &token).await["syncing"], false);
+    }
+
+    #[tokio::test]
     async fn sync_endpoint_starts_or_reports_running() {
         let app = test_app_google(StubHealthApi::default()).await;
         let token = app.token("a@example.com", PW).await;
