@@ -1,0 +1,32 @@
+name: basal
+description: "Basal: an open-source companion for Fitbit data (iOS and Android)."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_secure_storage: ^11.2.0
+  flutter_web_auth_2: ^6.1.0
+  http: ^1.7.0
+  intl: ^0.20.3
+  material_ui: ^1.13.0
+  phosphor_flutter: ^2.1.0
+  url_launcher: ^6.3.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  fonts:
+    - family: Instrument Sans
+      fonts:
+        - asset: assets/fonts/InstrumentSans.ttf
+  assets:
+    - assets/fonts/OFL.txt

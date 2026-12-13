@@ -1,0 +1,47 @@
+# Basal app
+
+The Flutter app (iOS and Android) for Basal. It talks only to a Basal server, over JSON with a bearer token. See `AGENTS.md` for the code layout and testing recipe.
+
+## Run on a device
+
+```bash
+cd mobile
+flutter pub get
+flutter run --dart-define=DEFAULT_SERVER_URL=https://basal.example.com
+```
+
+`DEFAULT_SERVER_URL` is only the server pre-filled on the sign-in screen (default `https://basal.sabyabhoi.com`). Users can change it under the Sign in button ("Server: ... · Change"); the app checks `GET /api/healthz` before signing in and remembers the choice.
+
+For a backend on your LAN (`make dev-be` listens on `127.0.0.1:3310`; bind it to your LAN address or tunnel it), use a debug build and enter `http://<your-computer-ip>:3310` as the server. Plain http works only in debug builds:
+
+- **Android:** the debug manifest (`android/app/src/debug/AndroidManifest.xml`) allows cleartext; release builds do not. The emulator reaches your computer at `http://10.0.2.2:3310`.
+- **iOS:** `NSAllowsLocalNetworking` lets the app reach local-network addresses over http. Public hosts need https. iOS asks for local-network permission the first time.
+
+Release builds:
+
+```bash
+flutter build apk --release --dart-define=DEFAULT_SERVER_URL=https://basal.example.com
+flutter build ipa --release --dart-define=DEFAULT_SERVER_URL=https://basal.example.com
+```
+
+The Android release build is signed with the debug key until a release signing config is added in `android/app/build.gradle.kts`. iOS needs a development team set in Xcode (`ios/Runner.xcworkspace`).
+
+## Connecting Google Health (OAuth callback)
+
+**Connect with Google** calls `POST /api/google/connect` and opens the consent page in the system browser (ASWebAuthenticationSession on iOS, Custom Tabs on Android) with `flutter_web_auth_2`. The server's callback redirects to `basal://oauth?status=pending&ticket=...` (or `status=error&reason=...`); the app then finishes the link with `POST /api/google/complete`.
+
+- The callback scheme is **`basal`**. Android registers it on `com.linusu.flutter_web_auth_2.CallbackActivity` in `android/app/src/main/AndroidManifest.xml`. iOS needs no extra setup for a custom scheme with ASWebAuthenticationSession.
+- First sign in to the Google Health app on the phone with the same Google account, or the server reports `account_not_linked`.
+
+## Checks
+
+```bash
+dart format --set-exit-if-changed lib test test_e2e
+flutter analyze
+flutter test
+make e2e   # from the repo root: real backend + fake Google + this app's test_e2e
+```
+
+## Licences
+
+Instrument Sans (`assets/fonts/InstrumentSans.ttf`) is under the SIL Open Font License (`assets/fonts/OFL.txt`); it is listed on the in-app licences page. Icons are Phosphor (MIT), from the `phosphor_flutter` package.

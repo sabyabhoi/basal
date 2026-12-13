@@ -47,11 +47,11 @@ Shown when `Connection.status` is `disconnected`.
 - A primary **Connect with Google** button. It calls `POST /api/google/connect` and opens `authorize_url` with `flutter_web_auth_2` (callback scheme `basal`).
 - Underneath, a quiet note: "First, sign in to the Google Health app on this phone with the same Google account."
 
-Callback handling, by `status` and `reason`:
+The callback (`basal://oauth?...`) never links the account by itself. On `status=pending` the app sends the `ticket` to `POST /api/google/complete` with its own bearer token, and the server checks that the ticket belongs to this signed-in account. This stops a consent link from being completed on someone else's account. Outcomes, by callback `reason` or the `reason` in the complete response:
 
 | Result | Behaviour |
 |---|---|
-| `connected` | Go to Today. Show the importing state. |
+| `pending` then complete answers 200 | Go to Today. Show the importing state. |
 | `denied` | Stay on the screen. "You cancelled the Google step. Basal needs access to read your data." |
 | `account_not_linked` | "This Google account isn't set up in Google Health yet. Open the Google Health app, sign in, then try again." |
 | `missing_scopes` | "Basal needs at least one of sleep, activity or health metrics. Try again and leave the boxes ticked." |
