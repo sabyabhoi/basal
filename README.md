@@ -46,9 +46,11 @@ make test       # cargo test + flutter test
 make check      # fmt, clippy -D warnings, dart format, flutter analyze
 make e2e        # real backend + fake Google + the real Flutter app, end to end
 make screenshots  # render every screen in both themes to docs/screenshots
+make mobile-run SERVER_URL=https://your-host      # build, install and launch on a connected phone (logs attached)
+make mobile-install SERVER_URL=https://your-host  # Android: release APK over adb, then exit
 ```
 
-The app is run on a real device: `cd mobile && flutter run --dart-define=DEFAULT_SERVER_URL=https://your-host`.
+`SERVER_URL` is the server pre-filled on the sign-in screen and can be left out; users can change it in the app. Release builds accept only https servers. For a LAN dev backend, run `ADDR=0.0.0.0:3310 make dev-be` and `make mobile-run MODE=debug SERVER_URL=http://<lan-ip>:3310` (Android only). With several devices attached, add `DEVICE=<id>` from `flutter devices`.
 
 ## Docs
 

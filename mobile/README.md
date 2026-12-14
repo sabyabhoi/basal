@@ -4,11 +4,14 @@ The Flutter app (iOS and Android) for Basal. It talks only to a Basal server, ov
 
 ## Run on a device
 
+From the repo root, with a phone connected over USB or wireless debugging:
+
 ```bash
-cd mobile
-flutter pub get
-flutter run --dart-define=DEFAULT_SERVER_URL=https://basal.example.com
+make mobile-run SERVER_URL=https://basal.example.com      # build, install, launch, attach logs
+make mobile-install SERVER_URL=https://basal.example.com  # Android: release APK over adb, then exit
 ```
+
+`make mobile-run` builds in release by default (`MODE=debug` or `MODE=profile` to change) and passes `SERVER_URL` as `--dart-define=DEFAULT_SERVER_URL`. Add `DEVICE=<id>` from `flutter devices` when several are attached. The plain Flutter equivalent is `cd mobile && flutter run --dart-define=DEFAULT_SERVER_URL=https://basal.example.com`.
 
 `DEFAULT_SERVER_URL` is only the server pre-filled on the sign-in screen (default `https://basal.sabyabhoi.com`). Users can change it under the Sign in button ("Server: ... · Change"); the app checks `GET /api/healthz` before signing in and remembers the choice.
 

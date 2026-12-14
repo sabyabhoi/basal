@@ -19,6 +19,7 @@ Basal is an open-source, Bevel-style companion app for Fitbit and Pixel Watch da
 - `make check`: fmt, clippy `-D warnings`, dart format and flutter analyze.
 - `make fmt`
 - `make e2e`: the full stack end to end (see Tests below).
+- `make mobile-run` / `make mobile-install`: for the user, on their own phone. Agents never run them.
 
 `make check` and `make test` must pass before every commit.
 
