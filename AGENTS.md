@@ -9,7 +9,7 @@ Basal is an open-source, Bevel-style companion app for Fitbit and Pixel Watch da
 - `docs/architecture.md`: OAuth flow, sync engine, data model, config. `docs/scores.md`: baseline and score formulas. `docs/ux.md`: screens, states and copy. `docs/google-health-setup.md`: the Google Cloud steps for self-hosters.
 - `backend/`: axum and SQLite. **Read `backend/AGENTS.md` first.**
 - `mobile/`: the Flutter app. **Read `mobile/AGENTS.md` first.** Never run an emulator, simulator or `flutter run`. The user runs the app on their own devices. Verify with `flutter analyze` and `flutter test`.
-- `deploy/`: Caddy, systemd and backups (from the template).
+- `deploy/`: Caddy, systemd and backups (from the template). `deploy/setup.sh` sets up a fresh Debian or Ubuntu VPS in one run; `deploy/SETUP.md` describes the same steps by hand. Keep the two in step.
 - `CONTEXT.md`: the domain glossary. Use its terms in code, UI copy and docs.
 
 ## Commands (repo root)

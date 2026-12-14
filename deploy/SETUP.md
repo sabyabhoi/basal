@@ -1,8 +1,26 @@
 # VPS setup (run once)
 
-Debian/Ubuntu. You run as your normal non-root user; the few root steps
-say `sudo`. If the box already runs another project of this kind, steps
-1–2 are done — skip to 3.
+Debian 12+ or Ubuntu 22.04+ with systemd. You run as your normal non-root
+user; the few root steps say `sudo`.
+
+## Quick path: `deploy/setup.sh`
+
+The script does sections 1 to 4 below in one go, plus the checks. It is safe to run again: it keeps your config and only fills in what is missing.
+
+```bash
+sudo apt install -y git
+git clone <your repo url> ~/projects/basal && cd ~/projects/basal
+
+# Point the DNS A record of your hostname at this box first.
+GOOGLE_CLIENT_ID=123-abc.apps.googleusercontent.com GOOGLE_CLIENT_SECRET=... \
+  ./deploy/setup.sh basal.example.com --email you@example.com
+```
+
+- **Google client:** pass it through the environment, not as arguments, so the secret stays out of shell history. On a terminal the script asks for it if it is missing; leave it blank to set up without Google and re-run later. It writes all four Google variables or none (section 4a), generates `TOKEN_ENCRYPTION_KEY` once and never replaces it.
+- **`--email`:** creates your account after the first start (section 5) and asks for the password.
+- **Re-runs:** you may leave out the hostname to keep the last one.
+
+It prints what is left at the end: adding test users in Google Cloud and pointing the app at your server. The manual steps follow, for when you want to see or change each one. If the box already runs another project of this kind, steps 1–2 are done; skip to 3.
 
 ## 1. System packages
 
@@ -36,9 +54,10 @@ runtime.
 
 ## 3. Domain
 
-`basal.example.com` is a placeholder. Edit the hostname in
-`deploy/basal.caddyfile` (and commit), then add a DNS `A` record for it
-pointing at the VPS's public IP so Caddy can fetch its certificate.
+`basal.example.com` is a placeholder for your hostname. Add a DNS `A`
+record for it pointing at the VPS's public IP so Caddy can fetch its
+certificate. The repo's `deploy/basal.caddyfile` stays as it is: the
+next step writes a copy with your hostname into `/etc/caddy/sites`.
 
 ## 4. Code, config, service, first deploy
 
@@ -57,11 +76,9 @@ chmod 600 ~/.basal.env
 # Skip the first two lines if another project already set this up.
 sudo mkdir -p /etc/caddy/sites
 echo 'import /etc/caddy/sites/*.caddyfile' | sudo tee /etc/caddy/Caddyfile
-sudo ln -s ~/projects/basal/deploy/basal.caddyfile /etc/caddy/sites/basal.caddyfile
-
-# Caddy runs as its own system user and must traverse into your home
-# directory to follow the symlink above.
-chmod o+x "$HOME" "$HOME/projects" "$HOME/projects/basal" "$HOME/projects/basal/deploy"
+# A copy of the repo's Caddyfile with your hostname on its first line.
+sudo sed "1s/^[^ ]* {/basal.example.com {/" ~/projects/basal/deploy/basal.caddyfile \
+  | sudo tee /etc/caddy/sites/basal.caddyfile > /dev/null
 
 # Backups go here, owned by you (the backup service runs as your user).
 sudo install -d -o "$USER" -m 700 /var/backups/basal
@@ -126,8 +143,10 @@ Notes:
 - The database is `/var/lib/basal/basal.db`. The unit's
   `StateDirectory=basal` creates `/var/lib/basal` owned by your user
   (mode 750) and keeps it writable despite `ProtectSystem=strict`.
-- The Caddyfile is a symlink into the repo, so edits to it deploy with
-  the code. If you edit it, reload Caddy: `sudo systemctl reload caddy`.
+- `/etc/caddy/sites/basal.caddyfile` is a rendered copy of the repo's
+  Caddyfile, so the repo stays unmodified and `git pull` keeps working.
+  After the repo's Caddyfile changes, re-run `deploy/setup.sh` (or the
+  `sed` above) and reload Caddy: `sudo systemctl reload caddy`.
 - Unit files and the env file are generated (sed), not linked, because
   systemd and the env file cannot contain placeholders. If you move the
   repo, regenerate them (and `daemon-reload`).

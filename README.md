@@ -30,7 +30,7 @@ Your Fitbit syncs to the Google Health app as usual. The Basal server reads your
 ## Use it
 
 - **Hosted:** sign in to the default server with the invite you received.
-- **Self-host:** follow [deploy/SETUP.md](deploy/SETUP.md), then [docs/google-health-setup.md](docs/google-health-setup.md) to create your own Google Cloud OAuth client. Accounts are created on the server with `basal create-user you@example.com`. In the app, choose "Change" under the server and enter your address.
+- **Self-host:** on a Debian or Ubuntu VPS, clone the repo and run `./deploy/setup.sh your.hostname --email you@example.com`. It installs Caddy and Rust, builds the server, sets up systemd and daily backups, and creates your account. First create your own Google Cloud OAuth client ([docs/google-health-setup.md](docs/google-health-setup.md)) and pass it as `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` in the environment. Step-by-step details are in [deploy/SETUP.md](deploy/SETUP.md). In the app, choose "Change" under the server and enter your address.
 
 **Google limits.** All Google Health scopes are *Restricted*:
 
