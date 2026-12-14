@@ -102,7 +102,7 @@ configure_google() {
 }
 
 main() {
-  local email="" arg addr db_path i
+  local email="" email_failed="" arg addr db_path i
   DOMAIN=""
   while (($#)); do
     arg="$1"
@@ -205,8 +205,12 @@ main() {
 
   if [[ -n "$email" ]]; then
     step "Account for $email"
-    if ! (cd "$REPO/backend" && DATABASE_PATH="$db_path" ./target/release/basal create-user "$email"); then
-      echo "Could not create $email (does the account exist already?)." >&2
+    # A clean environment: the account commands read only DATABASE_PATH, and the GOOGLE_* variables
+    # this script was started with would otherwise look like a partial Google config and stop them.
+    if ! (cd "$REPO/backend" && env -i PATH="$PATH" HOME="$HOME" TERM="${TERM:-dumb}" \
+      DATABASE_PATH="$db_path" ./target/release/basal create-user "$email"); then
+      email_failed=1
+      echo "Could not create $email. The error above says why (an existing account is reported as such)." >&2
     fi
   fi
 
@@ -218,9 +222,9 @@ Done. Basal is running behind Caddy at https://$DOMAIN
 Left for you:
   - Check from your laptop: curl https://$DOMAIN/api/healthz
 EOF
-  [[ -n "$email" ]] || cat << EOF
+  [[ -n "$email" && -z "$email_failed" ]] || cat << EOF
   - Create your account:
-      cd $REPO/backend && DATABASE_PATH=$db_path ./target/release/basal create-user you@example.com
+      cd $REPO/backend && env -i PATH="\$PATH" HOME="\$HOME" DATABASE_PATH=$db_path ./target/release/basal create-user ${email:-you@example.com}
 EOF
   cat << EOF
   - In Google Cloud, add every person who will connect a Fitbit as a test user.
